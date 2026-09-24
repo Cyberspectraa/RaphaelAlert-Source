@@ -1,0 +1,64 @@
+name: One-time private Twitch Stage 5 integration
+
+# Only creating/changing THIS workflow on the approved private feature branch
+# can launch it. Commits to app.py and pull-request CI cannot relaunch it.
+on:
+  push:
+    branches:
+      - feature/v4.49.2-twitch-integration
+    paths:
+      - .github/workflows/twitch-stage5-once.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: raphael-twitch-stage5-once
+  cancel-in-progress: false
+
+jobs:
+  apply-reviewed-patch:
+    if: github.repository == 'Cyberspectraa/RaphaelAlert-Source' && github.ref == 'refs/heads/feature/v4.49.2-twitch-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out only the approved feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/v4.49.2-twitch-integration
+          persist-credentials: true
+          fetch-depth: 1
+      - name: Require exact reviewed source and patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = 'feature/v4.49.2-twitch-integration'
+          test "$(git hash-object raphael/app.py)" = '815869a29cceb7c6d58e51b7e289188edc2bc66e'
+          test "$(git hash-object docs/superpowers/patches/2026-09-24-v4.49.2-stage5-app.patch)" = '7a9314c55756bab1e05bb6779cfb0efa8067b2c0'
+          test -z "$(git status --porcelain)"
+          git apply --check --whitespace=error docs/superpowers/patches/2026-09-24-v4.49.2-stage5-app.patch
+      - name: Apply narrow existing-worker integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --whitespace=error docs/superpowers/patches/2026-09-24-v4.49.2-stage5-app.patch
+          git diff --check
+          test "$(git diff --name-only)" = 'raphael/app.py'
+          python -m py_compile raphael/app.py raphael/twitch_events.py raphael/twitch_queue_policy.py
+      - name: Run synthetic shared-queue tests and complete offline suite BEFORE committing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tests -p 'test_twitch_pipeline.py' -v
+          python -m unittest discover -s tests -v
+      - name: Commit only app.py to the approved feature branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = 'feature/v4.49.2-twitch-integration'
+          test "$(git diff --name-only)" = 'raphael/app.py'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- raphael/app.py
+          git commit -m 'feat: route Twitch alerts through existing Raphael queue'
+          git push origin HEAD:refs/heads/feature/v4.49.2-twitch-integration
