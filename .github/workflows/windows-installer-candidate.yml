@@ -3,13 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       candidate_version:
-        description: 'Private installer version (4.48.1 is version-only upgrade rehearsal)'
+        description: 'Private installer version (4.49.0 tests opt-in update UI)'
         required: true
         type: choice
         default: '4.48.0'
         options:
           - '4.48.0'
           - '4.48.1'
+          - '4.49.0'
 permissions:
   contents: read
 jobs:
@@ -29,13 +30,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:CANDIDATE_VERSION -notin @('4.48.0', '4.48.1')) { throw 'Unsupported private candidate version' }
+          if ($env:CANDIDATE_VERSION -notin @('4.48.0', '4.48.1', '4.49.0')) { throw 'Unsupported private candidate version' }
           $path = 'raphael/app.py'
           $original = 'VERSION = "4.48.0"'
-          $replacement = 'VERSION = "4.48.1"'
+          $replacement = if ($env:CANDIDATE_VERSION -eq '4.49.0') { 'VERSION = "4.49.0"' } else { 'VERSION = "4.48.1"' }
           $body = Get-Content -Path $path -Raw -Encoding utf8
           if (($body -split [regex]::Escape($original)).Count -ne 2) { throw 'Application version baseline has changed; inspect before updating candidate' }
-          if ($env:CANDIDATE_VERSION -eq '4.48.1') {
+          if ($env:CANDIDATE_VERSION -ne '4.48.0') {
             # Changes only the freshly checked-out runner copy, not source on main.
             [System.IO.File]::WriteAllText((Resolve-Path $path).Path, $body.Replace($original, $replacement), (New-Object System.Text.UTF8Encoding($false)))
           }
