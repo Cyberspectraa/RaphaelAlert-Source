@@ -1,0 +1,117 @@
+--- a/raphael/app.py
++++ b/raphael/app.py
+@@ -25,6 +25,11 @@
+ from queue_freshness import stamp_job, stale_job
+ from twitch_events import TwitchAlert, compose_twitch
+ from twitch_queue_policy import twitch_event_enabled, twitch_queue_priority
++from twitch_auth import TwitchAuth, HTTPSJSONClient, load_public_client_id
++from twitch_credentials import CredentialStore
++from twitch_reward_eventsub import RewardAwareEventSub
++from twitch_controller import TwitchController
++from twitch_ui import TwitchTab
+ from visual_themes import (
+     GreatSageRenderer, normalize_visual_theme, visual_theme_label, VISUAL_THEMES,
+ )
+@@ -3611,6 +3616,7 @@
+         self.session_started_at = time.time()
+         self.status_var = tk.StringVar(value="STANDBY")
+         self.connection_var = tk.StringVar(value="TikFinity: OFFLINE")
++        self.twitch_status_var = tk.StringVar(value="Twitch: NOT CONFIGURED")
+         self.connection_state = "OFFLINE"
+         self.viewer_count = None
+         self._auto_profile_candidate = None
+@@ -3642,6 +3648,8 @@
+         self.speech = WindowsSpeech(self.settings, self.audio, self.log, self.set_state)
+         self.pipeline = EventPipeline(self.settings, self.ai, self.speech, self.audio, self.log, self.set_state)
+         self.tikfinity = Tikfinity(self.settings, self.pipeline.enqueue, self.log, self.set_connection, self.on_viewer_count)
++        self.twitch = None  # Optional: Twitch must never prevent TikFinity startup.
++        self._initialize_twitch()
+         self.startup_manager = WindowsStartupManager(INSTALL_BASE, self.log)
+         # v4.32.0 self-heals the old v4.31.x VBS-based HKCU Run entry and stale
+         # paths from previous extracted build folders.  This only repairs an
+@@ -3671,6 +3679,43 @@
+         if bool(self.settings.get("startup_auto_prepare", True)):
+             self.root.after(900, self._prepare_stream_startup)
+         self.root.protocol("WM_DELETE_WINDOW", self.close)
++        if self.twitch is not None:
++            # Validate stored credentials in a separate worker, never on Tk.
++            self.twitch.reconnect()
++
++    def _on_twitch_status(self, snapshot):
++        """Only the TwitchController main-thread dispatcher invokes this callback."""
++        if self._force_exit:
++            return
++        state = snapshot.get("status", "disconnected")
++        labels = {"not_configured": "SETUP NEEDED", "disconnected": "OFFLINE",
++                  "pending": "SIGN-IN PENDING", "connecting": "CONNECTING",
++                  "reconnecting": "RECONNECTING", "connected": "CONNECTED",
++                  "degraded": "PARTIAL", "permission_required": "PERMISSION NEEDED"}
++        self.twitch_status_var.set("Twitch: " + labels.get(state, "OFFLINE"))
++
++    def _initialize_twitch(self):
++        """Optional in-process Twitch worker; never touches TikFinity's lifecycle."""
++        try:
++            client_id = load_public_client_id(BASE / "config" / "twitch_public_client.json")
++            auth = TwitchAuth(client_id, HTTPSJSONClient(),
++                              CredentialStore(DATA_DIR / "twitch_oauth.dpapi"))
++            def service_factory(publish, status, settings_provider):
++                # The reward-aware service is mandatory: the ungated base
++                # EventSub class must never publish unverified redemptions.
++                return RewardAwareEventSub(auth, None, None, publish,
++                                           status, settings_provider)
++            self.twitch = TwitchController(
++                self.root, lambda: self.settings, save_settings, auth,
++                service_factory, self.pipeline.enqueue_twitch,
++                on_status=self._on_twitch_status)
++            if not client_id:
++                self.twitch_status_var.set("Twitch: SETUP NEEDED")
++        except Exception:
++            # No raw OAuth/HTTP exception text or token data in GUI/logs.
++            self.twitch = None
++            self.twitch_status_var.set("Twitch: UNAVAILABLE")
++            self.log.warning("Twitch integration unavailable; TikFinity remains active", gui=False)
+ 
+     def _on_overlay_position_changed(self, x, y):
+         """Synchronize a drag-finished overlay position back into GUI + LocalAppData."""
+@@ -3841,6 +3886,10 @@
+         live_col.pack(side="right")
+         self.connection_pill = tk.Label(live_col, textvariable=self.connection_var, bg="#352315", fg="#FFD08A", font=("Segoe UI Semibold", 9), padx=10, pady=5)
+         self.connection_pill.pack(side="left", padx=(0, 8))
++        self.twitch_pill = tk.Label(live_col, textvariable=self.twitch_status_var,
++                                    bg="#352315", fg="#FFD08A",
++                                    font=("Segoe UI Semibold", 9), padx=10, pady=5)
++        self.twitch_pill.pack(side="left", padx=(0, 8))
+         self.status_pill = tk.Label(live_col, textvariable=self.status_var, bg="#301A12", fg="#FF9A3D", font=("Segoe UI Semibold", 9), padx=10, pady=5)
+         self.status_pill.pack(side="left")
+ 
+@@ -3861,6 +3910,7 @@
+             ("settings", "Settings"),
+             ("overlay", "Visuals"),
+             ("advanced", "Advanced"),
++            ("twitch", "Twitch"),
+         ):
+             frame = ttk.Frame(self.nb, style="Panel.TFrame", padding=16)
+             self.nb.add(frame, text=label)
+@@ -3878,6 +3928,13 @@
+         self._build_overlay_tab(self.tabs["overlay"])
+         self._build_health_tab(self.tabs["health"])
+         self._build_diagnostics_tab(self.tabs["diagnostics"])
++        if self.twitch is not None:
++            twitch_view = TwitchTab(self.tabs["twitch"], self.twitch)
++            twitch_view.pack(fill="both", expand=True)
++            self.twitch.bind_view(twitch_view)
++        else:
++            ttk.Label(self.tabs["twitch"], text="Twitch is unavailable. TikTok alerts remain active.",
++                      style="Muted.TLabel").pack(anchor="w")
+ 
+         footer = tk.Frame(self.root, bg="#080B10", padx=18, pady=6)
+         footer.pack(fill="x")
+@@ -6097,6 +6154,8 @@
+         if self._force_exit:
+             return
+         self._force_exit = True
++        if self.twitch is not None:
++            self.twitch.shutdown()
+         self.log.info("SHUTDOWN | requested=true")
+         try:
+             self.save_config()
