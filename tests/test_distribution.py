@@ -16,8 +16,15 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(resource_root(), ROOT)
         with tempfile.TemporaryDirectory() as d:
             with patch.object(sys,'frozen',True,create=True),patch.object(sys,'_MEIPASS',d,create=True):
-                self.assertEqual(resource_root(),Path(d))
+                self.assertEqual(resource_root(),Path(d).resolve())
                 self.assertNotEqual(user_data_root(),Path(d))
+
+    def test_frozen_resource_root_resolves_aliases(self):
+        from runtime_paths import resource_root
+        with tempfile.TemporaryDirectory() as d:
+            alias = Path(d) / '..' / Path(d).name
+            with patch.object(sys, 'frozen', True, create=True), patch.object(sys, '_MEIPASS', str(alias), create=True):
+                self.assertEqual(resource_root(), alias.resolve())
 
     def test_installed_autostart_does_not_require_python(self):
         from always_on import WindowsStartupManager
