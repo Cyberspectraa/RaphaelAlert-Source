@@ -1,12 +1,23 @@
 name: Windows installer candidate (private; no public release)
 on:
   workflow_dispatch:
+    inputs:
+      candidate_version:
+        description: 'Private installer version (4.48.1 is version-only upgrade rehearsal)'
+        required: true
+        type: choice
+        default: '4.48.0'
+        options:
+          - '4.48.0'
+          - '4.48.1'
 permissions:
   contents: read
 jobs:
   installer:
     runs-on: windows-2022
     timeout-minutes: 60
+    env:
+      CANDIDATE_VERSION: ${{ inputs.candidate_version }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.13
@@ -14,6 +25,21 @@ jobs:
         with:
           python-version: '3.13'
           architecture: x64
+      - name: Stage version-only upgrade rehearsal
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CANDIDATE_VERSION -notin @('4.48.0', '4.48.1')) { throw 'Unsupported private candidate version' }
+          $path = 'raphael/app.py'
+          $original = 'VERSION = "4.48.0"'
+          $replacement = 'VERSION = "4.48.1"'
+          $body = Get-Content -Path $path -Raw -Encoding utf8
+          if (($body -split [regex]::Escape($original)).Count -ne 2) { throw 'Application version baseline has changed; inspect before updating candidate' }
+          if ($env:CANDIDATE_VERSION -eq '4.48.1') {
+            # Changes only the freshly checked-out runner copy, not source on main.
+            [System.IO.File]::WriteAllText((Resolve-Path $path).Path, $body.Replace($original, $replacement), (New-Object System.Text.UTF8Encoding($false)))
+          }
+          Write-Host "Staged private candidate version $env:CANDIDATE_VERSION"
       - name: Build candidate
         shell: pwsh
         run: ./scripts/build-windows.ps1
@@ -35,29 +61,30 @@ jobs:
           $compilerPath = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
           if (-not (Test-Path $compilerPath)) { throw 'Inno Setup 6 ISCC.exe is not available on the Windows runner' }
           $source = (Resolve-Path 'dist/Raphael').Path
-          & $compilerPath '/DMyAppVersion=4.48.0' "/DMySourceDir=$source" 'packaging/Raphael.iss'
+          & $compilerPath "/DMyAppVersion=$env:CANDIDATE_VERSION" "/DMySourceDir=$source" 'packaging/Raphael.iss'
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-          if (-not (Test-Path 'release/Raphael-Setup-4.48.0.exe')) { throw 'Installer output is missing' }
+          $installer = "release/Raphael-Setup-$env:CANDIDATE_VERSION.exe"
+          if (-not (Test-Path $installer)) { throw 'Installer output is missing' }
       - name: Scan installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $installer = (Resolve-Path 'release/Raphael-Setup-4.48.0.exe').Path
+          $installer = (Resolve-Path "release/Raphael-Setup-$env:CANDIDATE_VERSION.exe").Path
           Update-MpSignature
           Start-MpScan -ScanType CustomScan -ScanPath $installer
-          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael-Setup-4[.]48[.]0[.]exe' })
-          if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected the installer; upload blocked' }
+          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -contains "file:_$installer" -or $_.Resources -match 'Raphael-Setup-' })
+          if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected an installer; upload blocked' }
           $signature = Get-AuthenticodeSignature -FilePath $installer
           Write-Host "Signature status: $($signature.Status) (scan result is not proof of safety)"
           $digest = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path release/SHA256.txt -Value "$digest  Raphael-Setup-4.48.0.exe" -Encoding ascii
+          Set-Content -Path release/SHA256.txt -Value "$digest  Raphael-Setup-$env:CANDIDATE_VERSION.exe" -Encoding ascii
           Write-Host 'Installer candidate passed runner checks; owner machine checks and acceptance testing still required.'
       - name: Upload private unverified installer
         uses: actions/upload-artifact@v4
         with:
-          name: Raphael-Installer-Candidate-UNVERIFIED
+          name: Raphael-Installer-Candidate-UNVERIFIED-${{ inputs.candidate_version }}
           path: |
-            release/Raphael-Setup-4.48.0.exe
+            release/Raphael-Setup-${{ inputs.candidate_version }}.exe
             release/SHA256.txt
           if-no-files-found: error
           retention-days: 3
