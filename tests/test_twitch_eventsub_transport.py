@@ -7,7 +7,12 @@ from test_twitch_eventsub import EventSubTests, FakeHTTP
 class ResponseExtraTransportHTTP(FakeHTTP):
     def post_json(self, url, body, headers, timeout=10):
         response = super().post_json(url, body, headers, timeout)
-        response['data'][0]['transport']['connected_at'] = '2026-09-24T12:00:00Z'
+        # The API serialises its own independent response: it does not mutate
+        # the caller's request object as our simple fake ordinarily would.
+        response['data'][0]['transport'] = {
+            **response['data'][0]['transport'],
+            'connected_at': '2026-09-24T12:00:00Z',
+        }
         return response
 
 
