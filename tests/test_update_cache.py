@@ -46,7 +46,7 @@ class CachedUpdateTests(unittest.TestCase):
             destination.write_bytes(payload)
             self.assertTrue(verify_cached(release, destination, Path(tmp)))
             with patch('update_service.build_opener', side_effect=AssertionError('network should not be used')):
-                self.assertEqual(download_verified(release, Path(tmp)), destination)
+                self.assertEqual(download_verified(release, Path(tmp)).resolve(), destination.resolve())
 
     def test_replaces_corrupted_cache_with_verified_bytes(self):
         payload = b'good fixture'
@@ -57,7 +57,7 @@ class CachedUpdateTests(unittest.TestCase):
             self.assertFalse(verify_cached(release, destination, Path(tmp)))
             opener = Opener(payload)
             with patch('update_service.build_opener', return_value=opener):
-                self.assertEqual(download_verified(release, Path(tmp)), destination)
+                self.assertEqual(download_verified(release, Path(tmp)).resolve(), destination.resolve())
             self.assertEqual(opener.calls, 1)
             self.assertEqual(destination.read_bytes(), payload)
             self.assertEqual(list(Path(tmp).glob('*.part')), [])
