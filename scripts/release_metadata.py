@@ -1,0 +1,74 @@
+"""Build public metadata from the final, scanned installer bytes.
+
+A checksum in the same GitHub release verifies integrity, not publisher identity.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+from raphael.update_client import UpdateRejected, version_tuple
+
+
+def parse_version(value: str) -> tuple[int, int, int]:
+    return version_tuple(value)
+
+
+def build_release(version: str, installer: Path, latest_version: str | None,
+                  provenance: dict[str, str]) -> dict:
+    current = parse_version(version)
+    if latest_version is not None and current <= parse_version(latest_version):
+        raise UpdateRejected('Refusing to overwrite or downgrade an existing public version')
+    if not isinstance(provenance, dict):
+        raise UpdateRejected('Invalid release provenance')
+    if set(provenance) - {'build_date', 'test_count'}:
+        raise UpdateRejected('Unexpected provenance field')
+    date = provenance.get('build_date', '')
+    count = provenance.get('test_count', '')
+    if date and not re.fullmatch(r'20\d\d-\d\d-\d\d', date):
+        raise UpdateRejected('Invalid public build date')
+    if count and (not re.fullmatch(r'[1-9][0-9]{0,3}', count) or int(count) > 5000):
+        raise UpdateRejected('Invalid public test count')
+    installer = Path(installer)
+    expected_name = f'Raphael-Setup-{version}.exe'
+    if installer.name != expected_name or installer.is_symlink() or not installer.is_file():
+        raise UpdateRejected('Installer path/version does not match release')
+    size = installer.stat().st_size
+    if size < 1 or size > 500_000_000:
+        raise UpdateRejected('Invalid compiled installer size')
+    digest = hashlib.sha256()
+    with installer.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(128 * 1024), b''):
+            digest.update(chunk)
+    sha = digest.hexdigest()
+    notes = [f'Raphael v{version}', '',
+             'Windows installer for Raphael TTS / Raphael Alert.',
+             'Install updates when you are finished livestreaming; existing settings are preserved.',
+             'Installer currently unsigned; follow Windows Security warnings.']
+    if date:
+        notes.append(f'Build date: {date}')
+    if count:
+        notes.append(f'Automated tests: {count}')
+    notes.extend(['', f'Installer SHA-256: {sha}'])
+    return {'tag': f'v{version}', 'asset_name': expected_name, 'size': size,
+            'sha256': sha, 'body': '\n'.join(notes)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description='Create public installer release metadata')
+    parser.add_argument('--version', required=True)
+    parser.add_argument('--installer', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--latest-version')
+    parser.add_argument('--build-date', default='')
+    parser.add_argument('--test-count', default='')
+    args = parser.parse_args()
+    metadata = build_release(args.version, args.installer, args.latest_version,
+                             {'build_date': args.build_date, 'test_count': args.test_count})
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(metadata, indent=2), encoding='utf-8')
+    print(f"Prepared metadata for {metadata['tag']} (installer SHA-256: {metadata['sha256']})")
+
+if __name__ == '__main__':
+    main()
