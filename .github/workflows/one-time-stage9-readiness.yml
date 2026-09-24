@@ -1,0 +1,68 @@
+name: One-time private Stage 9 version and privacy fix
+on:
+  push:
+    branches:
+      - feature/v4.49.2-twitch-integration
+    paths:
+      - .github/workflows/one-time-stage9-readiness.yml
+permissions:
+  contents: write
+jobs:
+  guarded-stage9-patch:
+    if: github.repository == 'Cyberspectraa/RaphaelAlert-Source'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/v4.49.2-twitch-integration
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Verify exact approved starting revision
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git branch --show-current).Trim() -cne 'feature/v4.49.2-twitch-integration') { throw 'Wrong branch' }
+          if ((git rev-parse HEAD).Trim() -cne '${{ github.sha }}') { throw 'Branch changed since workflow dispatch' }
+          if ((git rev-parse HEAD:tools/apply_v4492_readiness.py).Trim() -cne '98db61e75c62a833954fadcc9043243f969f1a2b') { throw 'Approved patch script has changed' }
+          if ((git status --porcelain).Count -ne 0) { throw 'Checkout is not clean' }
+      - name: Apply guarded source patch to exactly four reviewed files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/apply_v4492_readiness.py
+          if ($LASTEXITCODE -ne 0) { throw 'Guarded patch failed' }
+          $expected = @('packaging/Raphael.iss','raphael/app.py','scripts/build-installer.ps1','scripts/build-windows.ps1')
+          $changed = @(git diff --name-only | ForEach-Object { $_.Trim() } | Sort-Object)
+          if (($changed -join '|') -cne (($expected | Sort-Object) -join '|')) { throw ('Unexpected patch file set: ' + ($changed -join ', ')) }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Patch whitespace validation failed' }
+      - name: Run full Windows offline unit regression suite
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed; refusing commit' }
+      - name: Run source audit and compile checks
+        shell: pwsh
+        run: |
+          python tools/audit_source.py .
+          if ($LASTEXITCODE -ne 0) { throw 'Source audit failed; refusing commit' }
+          python -m py_compile raphael/app.py raphael/launcher.py raphael/always_on.py
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed; refusing commit' }
+      - name: Commit verified four-file change only to private feature branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne '${{ github.sha }}') { throw 'Unexpected branch movement; refusing commit' }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- raphael/app.py scripts/build-windows.ps1 scripts/build-installer.ps1 packaging/Raphael.iss
+          git diff --cached --check
+          if ($LASTEXITCODE -ne 0) { throw 'Staged diff check failed' }
+          git commit -m 'fix: align v4.49.2 version and source-free portable privacy diagnostic'
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/feature/v4.49.2-twitch-integration
+          if ($LASTEXITCODE -ne 0) { throw 'Private feature branch push failed' }
