@@ -63,7 +63,7 @@ class OptionalConditionTests(unittest.TestCase):
         msg['payload']['subscription']['condition']['from_broadcaster_user_id'] = ''
         service._accept_frame(json.dumps(msg))
         self.assertEqual(len(received), 1)
-        self.assertEqual(received[0].event_name, 'raid')
+        self.assertEqual(received[0].category, 'raid')
         msg['metadata']['message_id'] = 'raid-2'
         msg['payload']['subscription']['condition']['from_broadcaster_user_id'] = '99'
         service._accept_frame(json.dumps(msg))
