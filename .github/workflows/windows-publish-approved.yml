@@ -1,0 +1,98 @@
+name: Publish owner-approved Raphael candidate
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Successful PRIVATE candidate build run ID whose exact installer you tested on your PC'
+        required: true
+        type: string
+      release_version:
+        description: 'Matching stable release version (e.g. 4.49.1)'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: raphael-approved-public-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify private build run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid source run ID'; exit 1; }
+          [[ ${#RELEASE_VERSION} -le 32 && "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid release version'; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" > "$RUNNER_TEMP/raphael-source-run.json"
+          python - <<'PY'
+          import json, os, pathlib
+          run=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'raphael-source-run.json').read_text(encoding='utf-8'))
+          requirements={
+              'event':'workflow_dispatch',
+              'head_branch':'main',
+              'conclusion':'success',
+              'path':'.github/workflows/windows-public-release.yml',
+              'name':'Raphael private release candidate (no publication)',
+          }
+          if any(run.get(key)!=expected for key,expected in requirements.items()):
+              raise SystemExit('Source run must be a completed successful private candidate from main')
+          if run.get('repository',{}).get('full_name') != os.environ['GITHUB_REPOSITORY']:
+              raise SystemExit('Source run belongs to an unexpected repository')
+          if str(run.get('id')) != os.environ['SOURCE_RUN_ID']:
+              raise SystemExit('Source run ID differs from the approved input')
+          print('Verified successful private build run; downloading only its named candidate artifact')
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          name: Raphael-Approval-Pending-${{ inputs.release_version }}
+          path: release
+      - name: Validate the exact private candidate files before publishing
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, pathlib, re, hashlib
+          version=os.environ['RELEASE_VERSION']
+          if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+              raise SystemExit('Invalid release version')
+          folder=pathlib.Path('release')
+          installer=folder/f'Raphael-Setup-{version}.exe'
+          metadata_path=folder/'release.json'
+          actual={p.name for p in folder.iterdir() if p.is_file()}
+          if actual != {installer.name, metadata_path.name} or any(p.is_symlink() for p in folder.iterdir()):
+              raise SystemExit('Source artifact contains unexpected files or links')
+          metadata=json.loads(metadata_path.read_text(encoding='utf-8'))
+          if metadata.get('tag') != f'v{version}' or metadata.get('asset_name') != installer.name:
+              raise SystemExit('Source artifact version does not match explicitly approved version')
+          if installer.stat().st_size != metadata.get('size') or hashlib.sha256(installer.read_bytes()).hexdigest()!=metadata.get('sha256'):
+              raise SystemExit('Source artifact does not match approved installer checksum')
+          print('Validated exact approved installer, metadata, byte count and SHA-256')
+          PY
+      - name: Publish approved verified installer only
+        env:
+          RAPHAEL_PUBLIC_RELEASE_TOKEN: ${{ secrets.RAPHAEL_PUBLIC_RELEASE_TOKEN }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m scripts.publish_release --metadata release/release.json --installer "release/Raphael-Setup-${RELEASE_VERSION}.exe"
