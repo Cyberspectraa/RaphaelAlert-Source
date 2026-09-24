@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_version:
-        description: 'Private installer version (4.49.0 tests opt-in update UI)'
+        description: 'Private installer version for upgrade acceptance tests'
         required: true
         type: choice
         default: '4.48.0'
@@ -11,6 +11,7 @@ on:
           - '4.48.0'
           - '4.48.1'
           - '4.49.0'
+          - '4.49.1'
 permissions:
   contents: read
 jobs:
@@ -30,10 +31,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:CANDIDATE_VERSION -notin @('4.48.0', '4.48.1', '4.49.0')) { throw 'Unsupported private candidate version' }
+          if ($env:CANDIDATE_VERSION -notin @('4.48.0', '4.48.1', '4.49.0', '4.49.1')) { throw 'Unsupported private candidate version' }
           $path = 'raphael/app.py'
           $original = 'VERSION = "4.48.0"'
-          $replacement = if ($env:CANDIDATE_VERSION -eq '4.49.0') { 'VERSION = "4.49.0"' } else { 'VERSION = "4.48.1"' }
+          $replacement = if ($env:CANDIDATE_VERSION -eq '4.49.1') { 'VERSION = "4.49.1"' } elseif ($env:CANDIDATE_VERSION -eq '4.49.0') { 'VERSION = "4.49.0"' } else { 'VERSION = "4.48.1"' }
           $body = Get-Content -Path $path -Raw -Encoding utf8
           if (($body -split [regex]::Escape($original)).Count -ne 2) { throw 'Application version baseline has changed; inspect before updating candidate' }
           if ($env:CANDIDATE_VERSION -ne '4.48.0') {
