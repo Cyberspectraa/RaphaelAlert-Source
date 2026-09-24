@@ -1,4 +1,4 @@
-"""Twitch failure diagnostics must distinguish safe API categories without leaking bodies."""
+"""Twitch diagnostics must distinguish API and response failures without exposing bodies."""
 from __future__ import annotations
 
 import unittest
@@ -19,11 +19,19 @@ class Auth:
 
 
 class HTTP:
-    def __init__(self, status):
-        self.status = status
+    def __init__(self, status=None, failure=None):
+        self.status, self.failure = status, failure
     def post_json(self, url, body, headers, timeout=10):
         if body['type'] == 'channel.raid':
-            raise EventSubHTTPError(self.status)
+            if self.status is not None:
+                raise EventSubHTTPError(self.status)
+            if self.failure == 'invalid_response':
+                return {'data': [{'id': 'sub-id-1', 'status': 'enabled',
+                    'type': body['type'], 'version': body['version'],
+                    'condition': {'from_broadcaster_user_id': '99'},
+                    'transport': body['transport']}]}
+            if self.failure == 'unexpected_exception':
+                raise RuntimeError('RAW_PROVIDER_RESPONSE_NEVER_SHOW')
         return {'data': [{'id': 'sub-id-1', 'status': 'enabled',
             'type': body['type'], 'version': body['version'],
             'condition': body['condition'], 'transport': body['transport']}]}
@@ -35,8 +43,8 @@ class RewardsHTTP:
 
 
 class FailureDiagnosticsTests(unittest.TestCase):
-    def status_for(self, error_status):
-        service = RewardAwareEventSub(Auth(), HTTP(error_status), lambda url: None,
+    def status_for(self, error_status=None, failure=None):
+        service = RewardAwareEventSub(Auth(), HTTP(error_status, failure), lambda url: None,
                    lambda alert: None, lambda snap: None, lambda: {},
                    reward_http=RewardsHTTP())
         service._ensure_identity()
@@ -56,16 +64,32 @@ class FailureDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(_SUBSCRIPTION_LABELS[state], label)
                 self.assertEqual(result['subscriptions']['follow'], 'active')
 
-    def test_auth_errors_and_server_failures_keep_existing_safe_states(self):
-        for code, state in ((401, 'permission_required'), (403, 'permission_required'),
-                            (500, 'unavailable'), (0, 'unavailable')):
+    def test_http_and_response_failures_have_distinct_nonsecret_states(self):
+        cases = ((422, 'api_rejected', 'Twitch rejected request'),
+                 (502, 'service_unavailable', 'Twitch service error'),
+                 (0, 'request_failed', 'Request failed'))
+        for code, state, label in cases:
             with self.subTest(code=code):
-                self.assertEqual(self.status_for(code)['subscriptions']['raid'], state)
+                result = self.status_for(code)
+                self.assertEqual(result['subscriptions']['raid'], state)
+                self.assertEqual(_SUBSCRIPTION_LABELS[state], label)
+                self.assertEqual(result['subscriptions']['follow'], 'active')
+        self.assertEqual(self.status_for(failure='invalid_response')['subscriptions']['raid'],
+                         'response_rejected')
+        self.assertEqual(_SUBSCRIPTION_LABELS['response_rejected'], 'Response not accepted')
+        self.assertEqual(self.status_for(failure='unexpected_exception')['subscriptions']['raid'],
+                         'request_failed')
+
+    def test_auth_errors_keep_existing_safe_states(self):
+        for code in (401, 403):
+            with self.subTest(code=code):
+                self.assertEqual(self.status_for(code)['subscriptions']['raid'], 'permission_required')
 
     def test_unknown_api_categories_cannot_be_displayed_verbatim(self):
         self.assertNotIn('Bearer TEST_ONLY', repr(_SUBSCRIPTION_LABELS))
-        self.assertNotIn('secret_response', _SUBSCRIPTION_LABELS)
+        self.assertNotIn('RAW_PROVIDER_RESPONSE_NEVER_SHOW', repr(_SUBSCRIPTION_LABELS))
         self.assertNotIn('token', ''.join(_SUBSCRIPTION_LABELS.values()).lower())
+        self.assertEqual(self.status_for(499)['subscriptions']['raid'], 'api_rejected')
 
 
 if __name__ == '__main__':
