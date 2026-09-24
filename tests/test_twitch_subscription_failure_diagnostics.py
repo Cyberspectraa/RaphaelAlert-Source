@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'raphael'))
-from twitch_eventsub import TwitchEventSub, EventSubHTTPError
+from twitch_eventsub import EventSubHTTPError
+from twitch_reward_eventsub import RewardAwareEventSub
 from twitch_ui import _SUBSCRIPTION_LABELS
 
 
@@ -28,10 +29,16 @@ class HTTP:
             'condition': body['condition'], 'transport': body['transport']}]}
 
 
+class RewardsHTTP:
+    def get_json(self, url, headers, timeout=10):
+        return {'data': []}
+
+
 class FailureDiagnosticsTests(unittest.TestCase):
     def status_for(self, error_status):
-        service = TwitchEventSub(Auth(), HTTP(error_status), lambda url: None,
-                                 lambda alert: None, lambda snap: None, lambda: {})
+        service = RewardAwareEventSub(Auth(), HTTP(error_status), lambda url: None,
+                   lambda alert: None, lambda snap: None, lambda: {},
+                   reward_http=RewardsHTTP())
         service._ensure_identity()
         service._subscribe('session-1')
         return service.snapshot()
