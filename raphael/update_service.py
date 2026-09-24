@@ -99,8 +99,10 @@ def _expected_path(release: Release, path: Path, updates_dir: Path) -> Path:
     _check_release(release)
     root = Path(updates_dir).resolve()
     destination = root / release.name
-    candidate = Path(path).absolute()
-    if candidate != destination or candidate.is_symlink():
+    candidate = Path(path)
+    # Windows absolute() may retain an 8.3 alias or a differently cased path,
+    # while resolve() canonicalizes it. Reject a file symlink BEFORE resolving.
+    if candidate.is_symlink() or candidate.resolve() != destination.resolve():
         raise UpdateRejected('Installer is not the approved cached file')
     return destination
 
