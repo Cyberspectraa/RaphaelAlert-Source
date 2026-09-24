@@ -51,7 +51,7 @@ from always_on import TrayController, WindowsStartupManager, tray_library_availa
 from runtime_paths import resource_root, install_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.48.0"
+VERSION = "4.49.2"
 BASE = resource_root()
 INSTALL_BASE = install_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
@@ -5971,33 +5971,50 @@ class RaphaelApp:
         retired_viewer_keys = {"viewer_memory_enabled", "short_term_memory_minutes", "regular_viewer_threshold", "memory_return_days", "event_history_limit", "event_history_retention_days", "event_history_max_rows", "moderator_hierarchy"}
         if retired_viewer_keys.intersection(self.settings):
             failures.append("retired viewer-memory/event-history settings remain in active configuration")
-        try:
-            app_text = (BASE / "raphael" / "app.py").read_text(encoding="utf-8", errors="replace").casefold()
-            retired_tokens = (
-                "class " + "viewer" + "memory",
-                "import " + "sqlite3",
-                "self." + "memory",
-                "create table if not exists " + "viewers",
-                "create table if not exists " + "events",
-            )
-            for token in retired_tokens:
-                if token in app_text:
-                    failures.append(f"retired viewer-memory runtime token remains: {token}")
-                    break
-        except Exception as exc:
-            failures.append(f"could not audit viewer-memory boundary: {exc!r}")
+        # The portable EXE excludes plaintext Python source by design. On an
+        # installed build verify active runtime state and excluded artifacts;
+        # during source runs retain both source-code audits (including failures
+        # when expected source is missing). Build tests audit source before
+        # packaging, so a missing packaged .py is not evidence of a privacy leak.
+        frozen = bool(getattr(sys, "frozen", False))
+        if frozen:
+            retired_modules = ("discord", "anime_memory", "canon_memory", "viewer_memory")
+            if any(name == prefix or name.startswith(prefix + ".")
+                   for name in tuple(sys.modules) for prefix in retired_modules):
+                failures.append("retired Discord/viewer-memory module loaded")
+            if hasattr(self, "memory"):
+                failures.append("retired viewer-memory runtime object exists")
+        else:
+            try:
+                app_text = (BASE / "raphael" / "app.py").read_text(
+                    encoding="utf-8", errors="replace").casefold()
+                retired_tokens = (
+                    "class " + "viewer" + "memory",
+                    "import " + "sqlite3",
+                    "self." + "memory",
+                    "create table if not exists " + "viewers",
+                    "create table if not exists " + "events",
+                )
+                for token in retired_tokens:
+                    if token in app_text:
+                        failures.append(f"retired viewer-memory runtime token remains: {token}")
+                        break
+            except Exception as exc:
+                failures.append(f"could not audit viewer-memory boundary: {exc!r}")
         retired_artifacts = [BASE / "raphael" / "anime_memory.py", BASE / "anime_memory_seed.zip", BASE / "Open-Anime-Memory.bat"]
         if any(path.exists() for path in retired_artifacts):
             failures.append("retired anime/canon memory package artifacts are still present")
-        try:
-            always_on_text = (BASE / "raphael" / "always_on.py").read_text(encoding="utf-8", errors="replace").casefold()
-            if "discordbridge" in always_on_text or "discord.py" in always_on_text:
-                failures.append("Discord bridge/runtime code remains in always_on.py")
-        except Exception as exc:
-            failures.append(f"could not audit always_on.py: {exc!r}")
+        if not frozen:
+            try:
+                always_on_text = (BASE / "raphael" / "always_on.py").read_text(
+                    encoding="utf-8", errors="replace").casefold()
+                if "discordbridge" in always_on_text or "discord.py" in always_on_text:
+                    failures.append("Discord bridge/runtime code remains in always_on.py")
+            except Exception as exc:
+                failures.append(f"could not audit always_on.py: {exc!r}")
         if failures:
             return "FAIL", "; ".join(failures[:8])
-        return "PASS", "stream-only boundary enforced • Discord/anime/viewer-memory runtimes absent • no event-history database/live-event proof access • no retired subsystem settings • legacy local files left untouched"
+        return "PASS", ("stream-only runtime boundary checks passed • no retired subsystem settings or loaded modules • packaged Python source intentionally absent" if frozen else "stream-only source and runtime boundary checks passed • no retired subsystem settings • legacy local files left untouched")
 
     def _diag_build_report(self, run_id, run_kind, started_wall, finished_wall):
         order = ("application", "privacy", "genai_boundary", "background", "always_on", "personality", "username", "safety", "runtime", "startup", "bridge", "audio", "voice", "tts_resilience", "visual", "event", "queue")
