@@ -153,6 +153,8 @@ class TwitchEventSub:
             self._session_id = ''
             self._registered.clear()
             self._handoff_url = None
+            self._last_message = 0.0
+            self._keepalive_seconds = 30
             self._subscriptions = {category: 'inactive' for category, _, _, _ in _TYPES}
             if not self._stopped:
                 self._status = 'connecting'
@@ -307,6 +309,9 @@ class TwitchEventSub:
                 self._status_update('connected' if all(
                     value == 'active' for value in self._subscriptions.values()) else 'degraded')
                 return
+            with self._lock:
+                if self._session_id == session['id'] and self._registered:
+                    return  # Duplicate welcome must not duplicate subscriptions.
             self._subscribe(session['id'])
             return
         with self._lock:
@@ -378,7 +383,12 @@ class TwitchEventSub:
             pass
         return sock
 
-    def _receive(self, sock, *, handoff=False):
+    def _receive(self, sock, *, handoff=False, one_attempt=False):
+        """Receive a frame, or yield after one socket timeout during handoff.
+
+        Cooperative reads of BOTH open sockets avoid losing notifications
+        delivered to the old session before the replacement welcomes us.
+        """
         while not self._stop.is_set():
             with self._lock:
                 timeout = self._keepalive_seconds
@@ -388,9 +398,13 @@ class TwitchEventSub:
             try:
                 frame = sock.recv()
             except (TimeoutError, socket.timeout):
+                if one_attempt:
+                    return
                 continue
             except Exception as exc:
-                if exc.__class__.__name__ in ('WebSocketTimeoutException',):
+                if exc.__class__.__name__ == 'WebSocketTimeoutException':
+                    if one_attempt:
+                        return
                     continue
                 raise
             if frame is None or frame == '':
@@ -419,10 +433,18 @@ class TwitchEventSub:
                             with self._lock:
                                 self._handoff_socket = new_sock
                             try:
-                                # Old socket stays open until the replacement's welcome.
-                                self._receive(new_sock, handoff=True)
-                                with self._lock:
-                                    successful = self._session_id and self._handoff_url is None
+                                # Keep pumping the old session until the new
+                                # socket welcomes us; no second worker/server.
+                                deadline = self._clock() + 30.0
+                                while not self._stop.is_set():
+                                    self._receive(new_sock, handoff=True, one_attempt=True)
+                                    with self._lock:
+                                        successful = self._session_id and self._handoff_url is None
+                                    if successful:
+                                        break
+                                    if self._clock() >= deadline:
+                                        raise TimeoutError('EventSub reconnect welcome timeout')
+                                    self._receive(sock, one_attempt=True)
                                 if not successful:
                                     raise OSError('EventSub reconnect did not welcome')
                             except Exception:
