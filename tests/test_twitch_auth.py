@@ -43,6 +43,12 @@ PAIR = dict(access_token='ACCESS_FAKE', refresh_token='REFRESH_FAKE',
             expires_in=14400, scope=['moderator:read:followers'], token_type='bearer')
 
 
+class Waiter:
+    def __init__(self): self.calls = []
+    def is_set(self): return False
+    def wait(self, seconds): self.calls.append(seconds); return False
+
+
 class TwitchAuthTests(unittest.TestCase):
     def setUp(self):
         self.http = FakeHTTP(); self.store = MemoryStore()
@@ -61,10 +67,6 @@ class TwitchAuthTests(unittest.TestCase):
         self.http.responses.extend([FLOW, OAuthHTTPError(400, 'authorization_pending'), PAIR])
         self.http.validations.append(VALID)
         flow = self.auth.begin_device_flow(('moderator:read:followers',))
-        class Waiter:
-            def __init__(self): self.calls = []
-            def is_set(self): return False
-            def wait(self, seconds): self.calls.append(seconds); return False
         waiter = Waiter()
         tokens = self.auth.poll_device_flow(flow, waiter)
         self.assertEqual(waiter.calls, [5, 5])
@@ -86,11 +88,11 @@ class TwitchAuthTests(unittest.TestCase):
         self.http.responses.extend([FLOW, OAuthHTTPError(400,'access_denied')])
         flow = self.auth.begin_device_flow(('moderator:read:followers',))
         with self.assertRaises(TwitchAuthError) as context:
-            self.auth.poll_device_flow(flow, threading.Event())
+            self.auth.poll_device_flow(flow, Waiter())
         self.assertEqual(context.exception.code, 'access_denied')
         self.assertIsNone(self.store.load())
         with self.assertRaises(TwitchAuthError):
-            self.auth.poll_device_flow({**FLOW, 'started_at': -10000.}, threading.Event())
+            self.auth.poll_device_flow({**FLOW, 'started_at': -10000.}, Waiter())
 
     def test_invalid_user_client_or_scopes_must_not_be_stored(self):
         for bad in ({**VALID, 'client_id':'someone-else'}, {**VALID,'user_id':None},
@@ -99,7 +101,7 @@ class TwitchAuthTests(unittest.TestCase):
                 self.http.responses.extend([FLOW, PAIR]); self.http.validations.append(bad)
                 flow = self.auth.begin_device_flow(('moderator:read:followers',))
                 with self.assertRaises(TwitchAuthError):
-                    self.auth.poll_device_flow(flow, threading.Event())
+                    self.auth.poll_device_flow(flow, Waiter())
                 self.assertIsNone(self.store.load())
 
     def test_restart_validates_and_rotates_expired_tokens_without_secret(self):
@@ -128,7 +130,7 @@ class TwitchAuthTests(unittest.TestCase):
         self.store.save(dict(access_token='OLD_ACCESS', refresh_token='OLD_REFRESH',
             expires_at=900., scopes=['moderator:read:followers'], client_id='public-id',
             broadcaster_id='42', login='owner'))
-        self.http.validations.append(OAuthHTTPError(401,'invalid_token'))
+        self.http.validations.extend([OAuthHTTPError(401,'invalid_token'), VALID])
         self.http.responses.append({**PAIR, 'refresh_token':'ROTATED_REFRESH'})
         self.store.fail_save = True
         with self.assertRaises(TwitchAuthError): self.auth.validate_or_refresh()
