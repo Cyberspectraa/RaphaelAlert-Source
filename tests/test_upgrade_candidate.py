@@ -1,4 +1,4 @@
-"""Safety contract for the PRIVATE version-only upgrade rehearsal."""
+"""Safety contract for PRIVATE owner-machine installer rehearsals."""
 from pathlib import Path
 import unittest
 
@@ -23,9 +23,11 @@ class UpgradeCandidateTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/windows-installer-candidate.yml').read_text(encoding='utf-8')
         self.assertIn('candidate_version:', workflow)
         self.assertIn("- '4.48.1'", workflow)
+        self.assertIn("- '4.49.0'", workflow)
         self.assertIn('Stage version-only upgrade rehearsal', workflow)
         self.assertIn('VERSION = "4.48.0"', workflow)
         self.assertIn('VERSION = "4.48.1"', workflow)
+        self.assertIn('VERSION = "4.49.0"', workflow)
         self.assertIn('Scan unpacked application', workflow)
         self.assertIn('Scan installer', workflow)
         self.assertIn('Raphael-Installer-Candidate-UNVERIFIED', workflow)

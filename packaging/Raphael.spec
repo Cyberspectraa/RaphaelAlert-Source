@@ -6,7 +6,7 @@ app_root=root.parent
 block_cipher=None
 
 a=Analysis(
-    [str(app_root/'raphael'/'app.py')],
+    [str(app_root/'raphael'/'launcher.py')],
     pathex=[str(app_root/'raphael')],
     binaries=[],
     datas=[(str(app_root/'assets'),'assets'),(str(app_root/'config'),'config'),(str(app_root/'raphael'/'app.py'),'raphael'),(str(app_root/'raphael'/'always_on.py'),'raphael'),(str(app_root/'requirements.txt'),'.')],
