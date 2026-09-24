@@ -17,6 +17,8 @@ _CATEGORIES = frozenset(('follow', 'subscription', 'gift_subscription', 'raid',
                          'cheer', 'redemption'))
 _SCOPES = ('moderator:read:followers', 'channel:read:subscriptions',
            'bits:read', 'channel:read:redemptions')
+_REQUIRED_WHEN_REWARDS_OFF = ('follow', 'subscription', 'gift_subscription',
+                              'raid', 'cheer')
 
 
 class TwitchController:
@@ -60,12 +62,25 @@ class TwitchController:
             code, error = self._code, self._error
             rewards, available = [dict(r) for r in self._rewards], self._rewards_available
             subs = dict(self._service_status.get('subscriptions', {}))
+            session_id = self._service_status.get('session_id', '')
         try:
             settings = self.settings_provider()
         except Exception:
             settings = {}
         if not isinstance(settings, dict):
             settings = {}
+        # The worker reports every EventSub capability, including optional
+        # redemptions, so retain its individual read-only statuses. For the
+        # overall badge only, a disabled/unavailable reward feature must not
+        # hide an otherwise healthy live session with all five other types
+        # ACTIVE. Do not claim connected if authentication/socket is missing,
+        # another type failed, or the owner enables reward alerts.
+        if (status == 'degraded' and bool(session_id)
+                and settings.get('twitch_enabled_redemption') is not True
+                and subs.get('redemption') not in ('active', 'inactive')
+                and all(subs.get(category) == 'active'
+                        for category in _REQUIRED_WHEN_REWARDS_OFF)):
+            status = 'connected'
         return {'status': status, 'account': account, 'broadcaster_id': broadcaster,
                 'login_code': code, 'error': error,
                 'enabled_categories': {category: settings.get('twitch_enabled_' + category) is True
@@ -155,7 +170,8 @@ class TwitchController:
         with self._lock:
             if self._stopped:
                 return
-            self._service_status = {'subscriptions': dict(subscriptions)
+            self._service_status = {'session_id': session if isinstance(session, str) else '',
+                                    'subscriptions': dict(subscriptions)
                                     if hasattr(subscriptions, 'items') else {}}
             self._status = status
             if broadcaster and broadcaster != self._broadcaster_id:
