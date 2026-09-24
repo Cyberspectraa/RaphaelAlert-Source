@@ -1,18 +1,44 @@
 """EventSub service variant with read-only, verified reward selection.
 
-This explicit adapter is used by the later Raphael app wiring. It avoids
-rewriting the existing EventSub worker and never creates a second worker.
+The adapter uses one existing EventSub worker. It never creates another worker
+or exposes tokens, HTTP response bodies, or viewer-supplied text in status.
 """
 from __future__ import annotations
 
-from twitch_eventsub import TwitchEventSub
+from twitch_eventsub import EventSubHTTP, EventSubHTTPError, TwitchEventSub, _TYPES
 from twitch_rewards import RewardCatalog, RewardUnavailable, selected_reward_ids
+
+
+# Fixed categories only. Do not display untrusted Twitch error descriptions.
+_FAILURE_CATEGORIES = {
+    400: 'invalid_request',
+    409: 'conflict',
+    410: 'unsupported',
+    429: 'rate_limited',
+}
+
+
+class _SubscriptionFailureProbe:
+    """Remember only HTTP status codes for a single subscription attempt."""
+    def __init__(self, delegate):
+        self.delegate = delegate
+        self.codes = {}
+
+    def post_json(self, url, body, headers, timeout=10):
+        try:
+            return self.delegate.post_json(url, body, headers, timeout=timeout)
+        except EventSubHTTPError as exc:
+            if isinstance(body, dict) and isinstance(body.get('type'), str):
+                self.codes[body['type']] = exc.status
+            raise
 
 
 class RewardAwareEventSub(TwitchEventSub):
     def __init__(self, auth, http, ws_factory, publish, status_cb, settings_provider,
                  *, reward_http=None, clock=None):
-        super().__init__(auth, http, ws_factory, publish, status_cb,
+        self._subscription_probe = _SubscriptionFailureProbe(
+            http if http is not None else EventSubHTTP())
+        super().__init__(auth, self._subscription_probe, ws_factory, publish, status_cb,
                          settings_provider, clock=clock)
         self._reward_catalog = RewardCatalog(reward_http)
 
@@ -58,18 +84,35 @@ class RewardAwareEventSub(TwitchEventSub):
         return rewards
 
     def _subscribe(self, session_id):
+        # A fresh session cannot reuse the previous session's failure statuses.
+        self._subscription_probe.codes.clear()
         super()._subscribe(session_id)
         if self._stop.is_set() or self._stopped:
             return
+        # The shared base worker labels all non-auth HTTP errors 'unavailable'.
+        # Refine ONLY failures observed by this attempt's bounded HTTP adapter;
+        # invalid payloads, network failures and missing scopes remain unchanged.
+        refined = False
+        with self._lock:
+            for category, event_type, _version, _scope in _TYPES:
+                code = self._subscription_probe.codes.get(event_type)
+                label = _FAILURE_CATEGORIES.get(code)
+                if label and self._subscriptions.get(category) == 'unavailable':
+                    self._subscriptions[category] = label
+                    refined = True
+        if refined:
+            self._status_update('degraded')
         # Fresh EventSub sessions require a fresh verified list; reconnect
-        # handoffs do not call _subscribe and retain their existing verification.
+        # handoffs do not call _subscribe and retain existing verification.
         if self.snapshot()['subscriptions'].get('redemption') == 'active':
             self.refresh_rewards()
 
     def _reset_session(self):
+        self._subscription_probe.codes.clear()
         self._reward_catalog.clear()
         super()._reset_session()
 
     def stop(self):
+        self._subscription_probe.codes.clear()
         self._reward_catalog.clear()
         return super().stop()
