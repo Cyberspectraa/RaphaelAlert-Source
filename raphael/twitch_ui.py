@@ -23,6 +23,10 @@ _SUBSCRIPTION_LABELS = {
     'inactive': 'Inactive',
     'unavailable': 'Unavailable',
     'permission_required': 'Permission needed',
+    'invalid_request': 'Invalid request (HTTP 400)',
+    'conflict': 'Already registered (HTTP 409)',
+    'unsupported': 'Unsupported event version (HTTP 410)',
+    'rate_limited': 'Rate limited (HTTP 429)',
 }
 
 
@@ -124,8 +128,7 @@ class TwitchTab(ttk.Frame):
         else:
             self.code_var.set('')
 
-        # The controller gives only subscription categories/states; this layer
-        # additionally restricts all displayed values to fixed, nonsecret labels.
+        # Display ONLY the fixed local category labels; never untrusted API text.
         subscriptions = snapshot.get('subscription_status', {})
         subscriptions = subscriptions if isinstance(subscriptions, dict) else {}
         for category, _ in _CATEGORIES:
