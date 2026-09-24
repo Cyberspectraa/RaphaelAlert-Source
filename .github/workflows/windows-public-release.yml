@@ -1,9 +1,9 @@
-name: Approved Windows public installer release
+name: Raphael private release candidate (no publication)
 on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Stable semantic version; first updater test should use 4.49.1'
+        description: 'Next stable semantic version, e.g. 4.49.1'
         required: true
         type: string
 permissions:
@@ -36,7 +36,7 @@ jobs:
           $body = Get-Content -Path $path -Raw -Encoding utf8
           if (($body -split [regex]::Escape($original)).Count -ne 2) { throw 'Baseline app version changed: release staging must be reviewed' }
           [System.IO.File]::WriteAllText((Resolve-Path $path).Path, $body.Replace($original, "VERSION = `"$env:RELEASE_VERSION`""), (New-Object System.Text.UTF8Encoding($false)))
-          Write-Host "Staged approved candidate v$env:RELEASE_VERSION in the checked-out runner only"
+          Write-Host "Staged private candidate v$env:RELEASE_VERSION in the checked-out runner only"
       - name: Build candidate and run source audit and tests
         shell: pwsh
         run: ./scripts/build-windows.ps1
@@ -78,7 +78,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           py -3.13 -m scripts.release_metadata --version "$env:RELEASE_VERSION" --installer "release/Raphael-Setup-$env:RELEASE_VERSION.exe" --output 'release/release.json' --build-date "$(Get-Date -Format yyyy-MM-dd)"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path release/release.json)) { throw 'Release metadata generation failed' }
-      - name: Upload private approved candidate for owner machine testing
+      - name: Upload private candidate for owner machine testing and separate approval
         uses: actions/upload-artifact@v4
         with:
           name: Raphael-Approval-Pending-${{ inputs.release_version }}
@@ -87,27 +87,3 @@ jobs:
             release/release.json
           if-no-files-found: error
           retention-days: 7
-  publish:
-    if: github.ref == 'refs/heads/main'
-    needs: build-and-scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    environment: raphael-public-release
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@v4
-        with:
-          name: Raphael-Approval-Pending-${{ inputs.release_version }}
-          path: release
-      - name: Publish approved verified installer only
-        env:
-          RAPHAEL_PUBLIC_RELEASE_TOKEN: ${{ secrets.RAPHAEL_PUBLIC_RELEASE_TOKEN }}
-        run: python -m scripts.publish_release --metadata release/release.json --installer "release/Raphael-Setup-${{ inputs.release_version }}.exe"
