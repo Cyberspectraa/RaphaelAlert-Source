@@ -5,6 +5,8 @@ or exposes tokens, HTTP response bodies, or viewer-supplied text in status.
 """
 from __future__ import annotations
 
+import json
+
 from twitch_eventsub import EventSubHTTP, EventSubHTTPError, TwitchEventSub, _TYPES
 from twitch_rewards import RewardCatalog, RewardUnavailable, selected_reward_ids
 
@@ -16,6 +18,26 @@ _FAILURE_CATEGORIES = {
     410: 'unsupported',
     429: 'rate_limited',
 }
+
+# Twitch may echo an unused optional condition as an empty string. These are
+# the ONLY additional fields permitted: never drop a meaningful filter,
+# broadcaster ID, unknown field, or non-empty unrequested reward ID.
+_OPTIONAL_CONDITIONS = {
+    'channel.raid': 'from_broadcaster_user_id',
+    'channel.channel_points_custom_reward_redemption.add': 'reward_id',
+}
+
+
+def _normalise_optional_condition(event_type, actual, expected):
+    if not isinstance(actual, dict) or not isinstance(expected, dict):
+        return actual
+    optional = _OPTIONAL_CONDITIONS.get(event_type)
+    if (optional and optional not in expected and
+            actual.get(optional) == '' and
+            set(actual) == set(expected) | {optional} and
+            all(actual.get(key) == value for key, value in expected.items())):
+        return dict(expected)
+    return actual
 
 
 def _failure_category(code):
@@ -53,6 +75,17 @@ class _SubscriptionFailureProbe:
             # Base worker validates the complete response. If it rejects the
             # response, report only that fact; never retain the raw payload.
             self.outcomes[event_type] = 'received'
+            if (event_type in _OPTIONAL_CONDITIONS and
+                    isinstance(response, dict) and isinstance(response.get('data'), list)
+                    and len(response['data']) == 1 and isinstance(response['data'][0], dict)
+                    and isinstance(body.get('condition'), dict)):
+                entry = response['data'][0]
+                condition = _normalise_optional_condition(
+                    event_type, entry.get('condition'), body['condition'])
+                if condition is not entry.get('condition'):
+                    # The base worker still verifies every other field, the
+                    # exact authenticated condition, and the socket session.
+                    response = {**response, 'data': [{**entry, 'condition': condition}]}
         return response
 
 
@@ -132,6 +165,35 @@ class RewardAwareEventSub(TwitchEventSub):
         # A reconnect handoff does not call _subscribe, preserving verified IDs.
         if self.snapshot()['subscriptions'].get('redemption') == 'active':
             self.refresh_rewards()
+
+    def _accept_frame(self, raw, *, handoff=False):
+        # The base worker compares subscription conditions exactly to the
+        # registered channel. Strip only the same documented blank optional
+        # echo from notifications; never change event data or bearer tokens.
+        if isinstance(raw, str) and len(raw) <= 65536:
+            try:
+                doc = json.loads(raw)
+            except (ValueError, TypeError):
+                doc = None
+            if isinstance(doc, dict) and isinstance(doc.get('metadata'), dict):
+                metadata = doc['metadata']
+                event_type = metadata.get('subscription_type')
+                version = metadata.get('subscription_version')
+                payload = doc.get('payload')
+                if (metadata.get('message_type') in ('notification', 'revocation')
+                        and event_type in _OPTIONAL_CONDITIONS
+                        and isinstance(version, str) and isinstance(payload, dict)
+                        and isinstance(payload.get('subscription'), dict)):
+                    subscription = payload['subscription']
+                    with self._lock:
+                        expected = self._registered.get((event_type, version))
+                    actual = subscription.get('condition')
+                    normalised = _normalise_optional_condition(event_type, actual, expected)
+                    if normalised is not actual:
+                        subscription = {**subscription, 'condition': normalised}
+                        doc = {**doc, 'payload': {**payload, 'subscription': subscription}}
+                        raw = json.dumps(doc, separators=(',', ':'))
+        return super()._accept_frame(raw, handoff=handoff)
 
     def _reset_session(self):
         self._subscription_probe.codes.clear()
