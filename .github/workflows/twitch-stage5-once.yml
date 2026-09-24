@@ -1,7 +1,7 @@
 name: One-time private Twitch Stage 5 integration
 
-# Only creating/changing THIS workflow on the approved private feature branch
-# can launch it. Commits to app.py and pull-request CI cannot relaunch it.
+# Only changes to THIS workflow on the approved private feature branch start it.
+# Pushing the app.py change cannot relaunch this workflow.
 on:
   push:
     branches:
@@ -19,19 +19,26 @@ concurrency:
 jobs:
   apply-reviewed-patch:
     if: github.repository == 'Cyberspectraa/RaphaelAlert-Source' && github.ref == 'refs/heads/feature/v4.49.2-twitch-integration'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
+      - name: Keep repository source files in original line-ending format
+        shell: bash
+        run: git config --global core.autocrlf false
       - name: Check out only the approved feature branch
         uses: actions/checkout@v4
         with:
           ref: feature/v4.49.2-twitch-integration
           persist-credentials: true
           fetch-depth: 1
-      - name: Require exact reviewed source and patch
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Require actual Windows Python with Tkinter and exact reviewed source and patch
         shell: bash
         run: |
           set -euo pipefail
+          python -c 'import tkinter; import sys; print(sys.version)'
           test "$(git branch --show-current)" = 'feature/v4.49.2-twitch-integration'
           test "$(git hash-object raphael/app.py)" = '815869a29cceb7c6d58e51b7e289188edc2bc66e'
           test "$(git hash-object docs/superpowers/patches/2026-09-24-v4.49.2-stage5-app.patch)" = '7a9314c55756bab1e05bb6779cfb0efa8067b2c0'
