@@ -1,0 +1,47 @@
+name: Windows candidate build (private; no release)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'raphael/**'
+      - 'tests/**'
+      - 'assets/**'
+      - 'config/**'
+      - 'requirements.lock'
+      - 'requirements.txt'
+      - 'packaging/**'
+      - 'scripts/**'
+      - '.github/workflows/windows-build.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Build candidate
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - name: Inspect Windows Defender verdict
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scan = (Resolve-Path 'dist/Raphael').Path
+          Update-MpSignature
+          Start-MpScan -ScanType CustomScan -ScanPath $scan
+          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael' })
+          if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detection: candidate blocked' }
+          Write-Host 'Defender scan completed without detected Raphael threats on this runner. Owner-machine verification still required.'
+      - name: Upload private candidate only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raphael-Windows-Candidate-UNVERIFIED
+          path: dist/Raphael/
+          retention-days: 3
