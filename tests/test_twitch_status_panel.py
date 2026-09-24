@@ -43,10 +43,10 @@ class TwitchStatusPanelTests(unittest.TestCase):
             self.assertEqual(tab.subscription_vars['subscription'].get(), 'Unavailable')
             self.assertEqual(tab.subscription_vars['raid'].get(), 'Permission needed')
             self.assertEqual(tab.subscription_vars['redemption'].get(), 'Unavailable')
-            secret = 'SECRET_ACCESS_TOKEN_NEVER_SHOW'
+            marker = 'NONDISPLAYABLE_TEST_SENTINEL'
             tab.render({**controller.snapshot(), 'subscription_status': {
-                'follow': secret, 'raid': {'access_token': secret}}})
-            self.assertTrue(all(secret not in value.get() for value in tab.subscription_vars.values()))
+                'follow': marker, 'raid': {'access_token': marker}}})
+            self.assertTrue(all(marker not in value.get() for value in tab.subscription_vars.values()))
             self.assertEqual(tab.subscription_vars['follow'].get(), 'Unknown')
         finally:
             tab.destroy()
