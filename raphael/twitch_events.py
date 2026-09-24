@@ -1,8 +1,7 @@
-"""Pure, source-aware Twitch EventSub adapter.
+"""Validate Twitch EventSub payloads into small immutable spoken-alert records.
 
-Only the six explicitly supported event types can become immutable internal
-alerts. Viewer-entered messages, raw EventSub dicts and credentials never reach
-Raphael's speech pipeline. This module has no Tk, networking or app imports.
+Only supported event fields cross this boundary; no viewer-entered messages,
+raw EventSub dicts, tokens, networking or GUI objects are retained.
 """
 from __future__ import annotations
 
@@ -10,7 +9,6 @@ from dataclasses import dataclass
 import re
 import unicodedata
 from typing import Callable, Mapping
-
 
 _EVENT_TYPES = {
     ('channel.follow', '2'): 'follow',
@@ -21,18 +19,15 @@ _EVENT_TYPES = {
     ('channel.channel_points_custom_reward_redemption.add', '1'): 'redemption',
 }
 _MAX_COUNT = 1_000_000
-# Used only if Raphael's existing speakable_username formatter is not injected.
-# The integration passes that existing formatter to avoid diverging live rules.
-_SPEECH_BLOCKED = (
-    'nigger', 'nigga', 'faggot', 'tranny', 'wetback', 'raghead',
-    'sandnigger', 'heilhitler', 'killjews', 'whitepower', 'motherfucker', 'fuck',
-)
-_SPEECH_BLOCKED_WORDS = {
-    'fag', 'kike', 'chink', 'spic', 'coon', 'gook', 'cunt', 'whore',
-    'slut', 'bitch', 'pussy', 'cock', 'rape',
-}
-_LEET = str.maketrans({'0': 'o', '1': 'i', '3': 'e', '4': 'a',
-                       '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i', '+': 't'})
+# A conservative local fallback while independent adapter tests run. At live
+# integration Raphael's existing speakable_username is passed in explicitly.
+_BLOCKED_COMPACT = ('nigger', 'nigga', 'faggot', 'tranny', 'wetback', 'raghead',
+                    'sandnigger', 'heilhitler', 'killjews', 'whitepower',
+                    'motherfucker', 'fuck')
+_BLOCKED_WORDS = frozenset(('fag', 'kike', 'chink', 'spic', 'coon', 'gook',
+                            'cunt', 'whore', 'slut', 'bitch', 'pussy', 'cock', 'rape'))
+_LEET = str.maketrans({'0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's',
+                       '7': 't', '@': 'a', '$': 's', '!': 'i', '+': 't'})
 
 
 @dataclass(frozen=True)
@@ -46,73 +41,62 @@ class TwitchAlert:
     anonymous: bool = False
 
 
-def _id(value: object, *, numeric: bool = False) -> bool:
-    if not isinstance(value, str) or not 1 <= len(value) <= 128:
-        return False
-    return bool(re.fullmatch(r'[0-9]+' if numeric else r'[A-Za-z0-9_-]+', value))
+def _valid_id(value, *, numeric=False):
+    return (isinstance(value, str) and 1 <= len(value) <= 128 and
+            re.fullmatch(r'[0-9]+' if numeric else r'[A-Za-z0-9_-]+', value) is not None)
 
 
-def _count(value: object) -> bool:
-    return type(value) is int and 1 <= value <= _MAX_COUNT
+def _count(value):
+    return value.__class__ is int and 1 <= value <= _MAX_COUNT
 
 
-def _display(value: object, limit: int) -> bool:
-    return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
+def _display(value, limit):
+    return isinstance(value, str) and 0 < len(value.strip()) <= limit and len(value) <= limit
 
 
-def normalise_event(type: str, version: str, event: dict,
+def normalise_event(event_type: str, version: str, event: dict,
                     broadcaster_id: str, enabled_reward_ids) -> TwitchAlert | None:
-    """Validate a Twitch event and drop all fields except approved alert data.
+    """Accept only the documented type/version and intended recipient channel.
 
-    The EventSub transport is responsible for verifying message/subscription IDs
-    and deduplicating delivery envelopes before calling this adapter.
+    Transport-level EventSub message-ID deduplication is a separate concern.
     """
-    category = _EVENT_TYPES.get((type, version)) if isinstance(type, str) and isinstance(version, str) else None
-    if not category or not isinstance(event, dict) or not _id(broadcaster_id, numeric=True):
+    category = (_EVENT_TYPES.get((event_type, version))
+                if isinstance(event_type, str) and isinstance(version, str) else None)
+    if not category or not isinstance(event, dict) or not _valid_id(broadcaster_id, numeric=True):
         return None
-    recipient = ('to_broadcaster_user_id' if category == 'raid'
-                 else 'broadcaster_user_id')
-    if event.get(recipient) != broadcaster_id or not _id(event.get(recipient), numeric=True):
+    recipient_key = ('to_broadcaster_user_id' if category == 'raid' else 'broadcaster_user_id')
+    if event.get(recipient_key) != broadcaster_id:
         return None
-
     if category == 'raid':
-        if not _id(event.get('from_broadcaster_user_id'), numeric=True):
+        if (not _valid_id(event.get('from_broadcaster_user_id'), numeric=True)
+                or not _display(event.get('from_broadcaster_user_name'), 80)
+                or not _count(event.get('viewers'))):
             return None
-        name = event.get('from_broadcaster_user_name')
-        if not _display(name, 80) or not _count(event.get('viewers')):
-            return None
-        return TwitchAlert(category, broadcaster_id, name, event['viewers'])
-
+        return TwitchAlert(category, broadcaster_id,
+                           event['from_broadcaster_user_name'], event['viewers'])
     if category == 'subscription' and event.get('is_gift') is not False:
-        # A gift generates recipient channel.subscribe events; only the separate
-        # channel.subscription.gift summary should be announced.
+        # Gift recipients have separate channel.subscribe notifications. Speak
+        # only the single channel.subscription.gift bundle summary.
         return None
     anonymous = False
     if category in ('gift_subscription', 'cheer'):
         anonymous = event.get('is_anonymous')
-        if type(anonymous) is not bool:
+        if anonymous.__class__ is not bool:
             return None
-    count = 1
-    if category == 'gift_subscription':
-        count = event.get('total')
-    elif category == 'cheer':
-        count = event.get('bits')
+    count = (event.get('total') if category == 'gift_subscription'
+             else event.get('bits') if category == 'cheer' else 1)
     if not _count(count):
         return None
-
     name = 'Anonymous viewer' if anonymous else event.get('user_name')
-    if not _display(name, 80):
+    if not _display(name, 80) or (not anonymous and not _valid_id(event.get('user_id'), numeric=True)):
         return None
-    if not anonymous and not _id(event.get('user_id'), numeric=True):
-        return None
-
     reward_id = reward_title = ''
     if category == 'redemption':
         reward = event.get('reward')
         if not isinstance(reward, dict):
             return None
         reward_id, reward_title = reward.get('id'), reward.get('title')
-        if (not _id(reward_id) or not _display(reward_title, 120)
+        if (not _valid_id(reward_id) or not _display(reward_title, 120)
                 or not isinstance(enabled_reward_ids, (set, frozenset, list, tuple))
                 or reward_id not in enabled_reward_ids):
             return None
@@ -120,34 +104,33 @@ def normalise_event(type: str, version: str, event: dict,
                        reward_id, reward_title, anonymous)
 
 
-def _speech_text(value: str, max_len: int = 80) -> str:
-    normal = unicodedata.normalize('NFKD', unicodedata.normalize('NFKC', value))
-    letters = []
-    for char in normal:
-        kind = unicodedata.category(char)
-        if kind.startswith(('L', 'N')):
-            letters.append(char)
-        elif char in "'’":
-            letters.append("'")
-        elif kind.startswith(('P', 'Z')) or char in '_-&+':
-            letters.append(' ')
-    return re.sub(r'\s+', ' ', ''.join(letters)).strip(" '-")[:max_len]
+def _speech_text(value: str, max_len=80) -> str:
+    normalized = unicodedata.normalize('NFKD', unicodedata.normalize('NFKC', value))
+    out = []
+    for ch in normalized:
+        cat = unicodedata.category(ch)
+        if cat.startswith(('L', 'N')):
+            out.append(ch)
+        elif ch in "'’":
+            out.append("'")
+        elif cat.startswith(('P', 'Z')) or ch in '_-&+':
+            out.append(' ')
+    return re.sub(r'\s+', ' ', ''.join(out)).strip(" '-")[:max_len]
 
 
 def _unsafe(value: str, settings: Mapping) -> bool:
     if settings.get('username_safety_filter_enabled', True) is False:
         return False
-    normalized = unicodedata.normalize('NFKD', unicodedata.normalize('NFKC', value)).casefold().translate(_LEET)
-    normalized = ''.join(ch for ch in normalized if not unicodedata.category(ch).startswith('M'))
-    spaced = re.sub(r'[^a-z0-9]+', ' ', normalized).strip()
+    normal = unicodedata.normalize('NFKD', unicodedata.normalize('NFKC', value))
+    normal = ''.join(ch for ch in normal if not unicodedata.category(ch).startswith('M'))
+    spaced = re.sub(r'[^a-z0-9]+', ' ', normal.casefold().translate(_LEET)).strip()
     compact = spaced.replace(' ', '')
-    if any(term in compact for term in _SPEECH_BLOCKED):
+    if any(term in compact for term in _BLOCKED_COMPACT):
         return True
-    words = set(spaced.split())
-    if any(term in words or term == compact for term in _SPEECH_BLOCKED_WORDS):
+    if any(term in spaced.split() or term == compact for term in _BLOCKED_WORDS):
         return True
-    extra = settings.get('username_safety_extra_blocked_terms', '')
-    entries = extra if isinstance(extra, (list, tuple, set)) else re.split(r'[,;\n]+', str(extra or ''))
+    raw = settings.get('username_safety_extra_blocked_terms', '')
+    entries = raw if isinstance(raw, (list, tuple, set)) else re.split(r'[,;\n]+', str(raw or ''))
     for item in entries:
         needle = re.sub(r'[^a-z0-9]+', '', _speech_text(str(item)).casefold().translate(_LEET))
         if needle and needle in compact:
@@ -157,19 +140,18 @@ def _unsafe(value: str, settings: Mapping) -> bool:
 
 def compose_twitch(alert: TwitchAlert, settings: Mapping,
                    name_formatter: Callable | None = None) -> str:
-    """Deterministic local wording; stage 5 injects app.speakable_username.
+    """Fixed local wording. Caller injects app.speakable_username at integration.
 
-    The only viewer-derived input read here is the validated name and, for an
-    explicitly selected redemption, its bounded reward title. No chat/user_input.
+    The existing speech boundary applies max_chars, voice and overlay settings.
     """
     if not isinstance(alert, TwitchAlert) or alert.category not in _EVENT_TYPES.values():
         raise ValueError('Unsupported Twitch alert')
     if alert.anonymous:
         user = 'an anonymous viewer'
     else:
-        proposed = (name_formatter(alert.user, settings) if name_formatter
-                    else _speech_text(alert.user))
-        user = _speech_text(str(proposed or 'Viewer')) or 'Viewer'
+        display = (name_formatter(alert.user, settings) if name_formatter
+                   else _speech_text(alert.user))
+        user = _speech_text(str(display or 'Viewer')) or 'Viewer'
         if _unsafe(alert.user, settings) or _unsafe(user, settings):
             user = 'Viewer'
     prefix = 'Notice. ' if settings.get('notice_enabled', True) else ''
