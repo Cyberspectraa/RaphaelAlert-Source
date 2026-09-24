@@ -89,12 +89,17 @@ class TwitchTab(ttk.Frame):
         if not isinstance(snapshot, dict):
             return
         status = snapshot.get('status', 'disconnected')
-        if status not in ('disconnected', 'connecting', 'connected', 'degraded',
-                          'reconnecting', 'pending', 'permission_required'):
+        if status not in ('not_configured', 'disconnected', 'connecting', 'connected',
+                          'degraded', 'reconnecting', 'pending', 'permission_required'):
             status = 'disconnected'
         account = snapshot.get('account', '')
         account = account[:80] if isinstance(account, str) else ''
-        self.status_var.set('Twitch: ' + status + ((' — ' + account) if account else ''))
+        if status == 'not_configured':
+            self.status_var.set('Twitch setup needed: register a Twitch developer app and add its public client ID.')
+            self.login_button.state(['disabled'])
+        else:
+            self.status_var.set('Twitch: ' + status + ((' — ' + account) if account else ''))
+            self.login_button.state(['!disabled'])
         code = snapshot.get('login_code', '')
         if status == 'pending' and isinstance(code, str) and 0 < len(code) <= 32 and code.isascii():
             self.code_var.set('Open twitch.tv/activate in your browser and enter code: ' + code)
