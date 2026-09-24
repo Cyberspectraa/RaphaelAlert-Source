@@ -17,8 +17,10 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_application_and_build_defaults_are_v4492(self):
         self.assertEqual(app.VERSION, '4.49.2')
         build = (ROOT / 'scripts' / 'build-windows.ps1').read_text(encoding='utf-8')
+        installer_build = (ROOT / 'scripts' / 'build-installer.ps1').read_text(encoding='utf-8')
         installer = (ROOT / 'packaging' / 'Raphael.iss').read_text(encoding='utf-8')
         self.assertIn("param([string]$Version = '4.49.2')", build)
+        self.assertIn("param([string]$Version = '4.49.2')", installer_build)
         self.assertIn('#define MyAppVersion "4.49.2"', installer)
 
 
@@ -63,6 +65,18 @@ class PrivacyDiagnosticTests(unittest.TestCase):
             (Path(path) / 'anime_memory_seed.zip').write_bytes(b'test only')
             status, detail = self.check(path, frozen=True)
         self.assertEqual(status, 'FAIL', detail)
+
+    def test_release_source_has_no_retired_viewer_or_discord_runtime(self):
+        app_source = (ROOT / 'raphael' / 'app.py').read_text(encoding='utf-8').casefold()
+        always_on = (ROOT / 'raphael' / 'always_on.py').read_text(encoding='utf-8').casefold()
+        prohibited = ('class ' + 'viewer' + 'memory', 'import ' + 'sqlite3',
+                      'self.' + 'memory', 'create table if not exists ' + 'viewers',
+                      'create table if not exists ' + 'events')
+        for token in prohibited:
+            with self.subTest(token=token):
+                self.assertNotIn(token, app_source)
+        self.assertNotIn('discordbridge', always_on)
+        self.assertNotIn('discord.py', always_on)
 
 
 if __name__ == '__main__':
