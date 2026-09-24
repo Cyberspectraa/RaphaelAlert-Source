@@ -427,7 +427,9 @@ class TwitchEventSub:
                     with self._lock:
                         self._socket = sock
                     while not self._stop.is_set():
-                        self._receive(sock)
+                        # Yield after an idle socket timeout to keep hourly
+                        # OAuth validation active even with zero live events.
+                        self._receive(sock, one_attempt=True)
                         with self._lock:
                             url = self._handoff_url
                         if url:
