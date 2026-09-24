@@ -23,7 +23,7 @@ class TwitchTab(ttk.Frame):
     """Small, passive view. All controller methods must return without blocking Tk."""
 
     def __init__(self, parent, controller):
-        super().__init__(parent)
+        super().__init__(parent, style='Panel.TFrame')
         self.controller = controller
         self.status_var = tk.StringVar(master=self, value='Twitch: disconnected')
         self.code_var = tk.StringVar(master=self, value='')
@@ -32,54 +32,55 @@ class TwitchTab(ttk.Frame):
         self.reward_vars = {}
         self.reward_buttons = {}
 
-        account = ttk.LabelFrame(self, text='Twitch account', padding=10)
+        account = ttk.LabelFrame(self, text='Twitch account', style='Card.TLabelframe', padding=10)
         account.pack(fill='x', pady=(0, 10))
-        ttk.Label(account, textvariable=self.status_var).pack(anchor='w', pady=(0, 6))
-        ttk.Label(account, textvariable=self.code_var, wraplength=640).pack(anchor='w')
-        account_buttons = ttk.Frame(account)
+        ttk.Label(account, textvariable=self.status_var, style='Card.TLabel').pack(anchor='w', pady=(0, 6))
+        ttk.Label(account, textvariable=self.code_var, style='Card.TLabel', wraplength=640).pack(anchor='w')
+        account_buttons = ttk.Frame(account, style='Card.TFrame')
         account_buttons.pack(anchor='w', pady=(8, 0))
         self.login_button = ttk.Button(account_buttons, text='Sign in with Twitch',
-                                       command=self.controller.begin_login)
+                                       style='Secondary.TButton', command=self.controller.begin_login)
         self.login_button.pack(side='left', padx=(0, 7))
         self.cancel_button = ttk.Button(account_buttons, text='Cancel sign-in',
-                                        command=self.controller.cancel_login)
+                                        style='Secondary.TButton', command=self.controller.cancel_login)
         self.cancel_button.pack(side='left', padx=(0, 7))
         self.disconnect_button = ttk.Button(account_buttons, text='Disconnect',
-                                            command=self.controller.disconnect)
+                                            style='Secondary.TButton', command=self.controller.disconnect)
         self.disconnect_button.pack(side='left', padx=(0, 7))
         self.reconnect_button = ttk.Button(account_buttons, text='Reconnect',
-                                           command=self.controller.reconnect)
+                                           style='Secondary.TButton', command=self.controller.reconnect)
         self.reconnect_button.pack(side='left')
 
-        alert_frame = ttk.LabelFrame(self, text='Twitch alert types', padding=10)
+        alert_frame = ttk.LabelFrame(self, text='Twitch alert types', style='Card.TLabelframe', padding=10)
         alert_frame.pack(fill='x', pady=(0, 10))
         for category, label in _CATEGORIES:
             var = tk.BooleanVar(master=self, value=False)
             button = ttk.Checkbutton(
-                alert_frame, text=label, variable=var,
+                alert_frame, text=label, variable=var, style='TCheckbutton',
                 command=lambda name=category, selection=var: self.controller.set_category(
                     name, bool(selection.get())))
             button.pack(anchor='w')
             self.category_vars[category] = var
             self.category_buttons[category] = button
 
-        rewards_frame = ttk.LabelFrame(self, text='Channel point rewards', padding=10)
+        rewards_frame = ttk.LabelFrame(self, text='Channel point rewards', style='Card.TLabelframe', padding=10)
         rewards_frame.pack(fill='x', pady=(0, 10))
-        ttk.Label(rewards_frame,
+        ttk.Label(rewards_frame, style='Card.TLabel', wraplength=700,
                   text='Only rewards you explicitly select will be announced. Viewer messages are never read.').pack(anchor='w')
         self.refresh_button = ttk.Button(rewards_frame, text='Refresh rewards',
-                                          command=self.controller.refresh_rewards)
+                                          style='Secondary.TButton', command=self.controller.refresh_rewards)
         self.refresh_button.pack(anchor='w', pady=(6, 5))
-        self.reward_list = ttk.Frame(rewards_frame)
+        self.reward_list = ttk.Frame(rewards_frame, style='Card.TFrame')
         self.reward_list.pack(fill='x')
 
-        tests = ttk.LabelFrame(self, text='Local Twitch alert tests (no Twitch activity)', padding=10)
+        tests = ttk.LabelFrame(self, text='Local Twitch alert tests (no Twitch activity)',
+                               style='Card.TLabelframe', padding=10)
         tests.pack(fill='x')
         self.test_buttons = {}
-        for category, label in _CATEGORIES:
-            button = ttk.Button(tests, text='Test ' + label,
+        for index, (category, label) in enumerate(_CATEGORIES):
+            button = ttk.Button(tests, text='Test ' + label, style='Secondary.TButton',
                                 command=lambda name=category: self.controller.test_category(name))
-            button.pack(side='left', padx=(0, 5), pady=3)
+            button.grid(row=index // 3, column=index % 3, padx=(0, 7), pady=3, sticky='w')
             self.test_buttons[category] = button
 
         self.render(self.controller.snapshot())
@@ -102,7 +103,7 @@ class TwitchTab(ttk.Frame):
             self.login_button.state(['!disabled'])
         code = snapshot.get('login_code', '')
         if status == 'pending' and isinstance(code, str) and 0 < len(code) <= 32 and code.isascii():
-            self.code_var.set('Open twitch.tv/activate in your browser and enter code: ' + code)
+            self.code_var.set('Your one-time Twitch activation code (NOT your Client ID): ' + code)
         else:
             self.code_var.set('')
 
@@ -120,10 +121,12 @@ class TwitchTab(ttk.Frame):
         selected = frozenset(selected) if isinstance(selected, (list, tuple, set, frozenset)) else frozenset()
         available = snapshot.get('rewards_available') is True and status in ('connected', 'degraded')
         if not available:
-            ttk.Label(self.reward_list, text='Sign in and refresh your rewards to enable selection.').pack(anchor='w')
+            ttk.Label(self.reward_list, style='Card.TLabel',
+                      text='Sign in and refresh your rewards to enable selection.').pack(anchor='w')
             return
         if not isinstance(rewards, list) or not rewards:
-            ttk.Label(self.reward_list, text='No available custom rewards were returned.').pack(anchor='w')
+            ttk.Label(self.reward_list, style='Card.TLabel',
+                      text='No available custom rewards were returned.').pack(anchor='w')
             return
         for item in rewards[:50]:
             if not isinstance(item, dict):
@@ -134,7 +137,7 @@ class TwitchTab(ttk.Frame):
                 continue
             var = tk.BooleanVar(master=self, value=reward_id in selected)
             button = ttk.Checkbutton(self.reward_list, text=title, variable=var,
-                command=lambda ident=reward_id, selection=var: self.controller.set_reward(
+                style='TCheckbutton', command=lambda ident=reward_id, selection=var: self.controller.set_reward(
                     ident, bool(selection.get())))
             button.pack(anchor='w')
             if item.get('is_enabled') is not True:
