@@ -18,6 +18,13 @@ _CATEGORIES = (
     ('redemption', 'Selected channel point rewards'),
 )
 
+_SUBSCRIPTION_LABELS = {
+    'active': 'Active',
+    'inactive': 'Inactive',
+    'unavailable': 'Unavailable',
+    'permission_required': 'Permission needed',
+}
+
 
 class TwitchTab(ttk.Frame):
     """Small, passive view. All controller methods must return without blocking Tk."""
@@ -31,6 +38,7 @@ class TwitchTab(ttk.Frame):
         self.category_buttons = {}
         self.reward_vars = {}
         self.reward_buttons = {}
+        self.subscription_vars = {}
 
         account = ttk.LabelFrame(self, text='Twitch account', style='Card.TLabelframe', padding=10)
         account.pack(fill='x', pady=(0, 10))
@@ -62,6 +70,24 @@ class TwitchTab(ttk.Frame):
             button.pack(anchor='w')
             self.category_vars[category] = var
             self.category_buttons[category] = button
+
+        # Read-only EventSub status. These are existing controller snapshot values,
+        # not fresh API requests. Never display unknown raw text or credentials.
+        status_frame = ttk.LabelFrame(self, text='Twitch connection diagnostics',
+                                      style='Card.TLabelframe', padding=10)
+        status_frame.pack(fill='x', pady=(0, 10))
+        ttk.Label(status_frame, text='Connection status for each Twitch event (independent of alert checkboxes).',
+                  style='CardMuted.TLabel').grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 5))
+        for index, (category, label) in enumerate(_CATEGORIES):
+            row, col = divmod(index, 3)
+            slot = ttk.Frame(status_frame, style='Card.TFrame')
+            slot.grid(row=row + 1, column=col, sticky='w', padx=(0, 20), pady=2)
+            ttk.Label(slot, text=label + ': ', style='CardMuted.TLabel').pack(side='left')
+            value = tk.StringVar(master=self, value='Not connected')
+            ttk.Label(slot, textvariable=value, style='Card.TLabel').pack(side='left')
+            self.subscription_vars[category] = value
+        for column in range(3):
+            status_frame.columnconfigure(column, weight=1)
 
         rewards_frame = ttk.LabelFrame(self, text='Channel point rewards', style='Card.TLabelframe', padding=10)
         rewards_frame.pack(fill='x', pady=(0, 10))
@@ -106,6 +132,18 @@ class TwitchTab(ttk.Frame):
             self.code_var.set('Your one-time Twitch activation code (NOT your Client ID): ' + code)
         else:
             self.code_var.set('')
+
+        # The controller gives only subscription categories/states; this layer
+        # additionally restricts all displayed values to fixed, nonsecret labels.
+        subscriptions = snapshot.get('subscription_status', {})
+        subscriptions = subscriptions if isinstance(subscriptions, dict) else {}
+        for category, _ in _CATEGORIES:
+            if status in ('connected', 'degraded', 'reconnecting'):
+                state = subscriptions.get(category)
+                label = _SUBSCRIPTION_LABELS.get(state, 'Unknown') if isinstance(state, str) else 'Unknown'
+            else:
+                label = 'Not connected'
+            self.subscription_vars[category].set(label)
 
         enabled = snapshot.get('enabled_categories', {})
         enabled = enabled if isinstance(enabled, dict) else {}
