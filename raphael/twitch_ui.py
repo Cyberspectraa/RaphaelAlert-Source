@@ -59,35 +59,26 @@ class TwitchTab(ttk.Frame):
                                            style='Secondary.TButton', command=self.controller.reconnect)
         self.reconnect_button.pack(side='left')
 
-        alert_frame = ttk.LabelFrame(self, text='Twitch alert types', style='Card.TLabelframe', padding=10)
+        alert_frame = ttk.LabelFrame(self, text='Twitch alert types and connection diagnostics',
+                                     style='Card.TLabelframe', padding=10)
         alert_frame.pack(fill='x', pady=(0, 10))
-        for category, label in _CATEGORIES:
+        ttk.Label(alert_frame, text='Alert switch', style='CardMuted.TLabel').grid(
+            row=0, column=0, sticky='w', pady=(0, 5))
+        ttk.Label(alert_frame, text='Twitch connection (read-only)', style='CardMuted.TLabel').grid(
+            row=0, column=1, sticky='w', padx=(28, 0), pady=(0, 5))
+        for index, (category, label) in enumerate(_CATEGORIES, start=1):
             var = tk.BooleanVar(master=self, value=False)
             button = ttk.Checkbutton(
                 alert_frame, text=label, variable=var, style='TCheckbutton',
                 command=lambda name=category, selection=var: self.controller.set_category(
                     name, bool(selection.get())))
-            button.pack(anchor='w')
+            button.grid(row=index, column=0, sticky='w')
             self.category_vars[category] = var
             self.category_buttons[category] = button
-
-        # Read-only EventSub status. These are existing controller snapshot values,
-        # not fresh API requests. Never display unknown raw text or credentials.
-        status_frame = ttk.LabelFrame(self, text='Twitch connection diagnostics',
-                                      style='Card.TLabelframe', padding=10)
-        status_frame.pack(fill='x', pady=(0, 10))
-        ttk.Label(status_frame, text='Connection status for each Twitch event (independent of alert checkboxes).',
-                  style='CardMuted.TLabel').grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 5))
-        for index, (category, label) in enumerate(_CATEGORIES):
-            row, col = divmod(index, 3)
-            slot = ttk.Frame(status_frame, style='Card.TFrame')
-            slot.grid(row=row + 1, column=col, sticky='w', padx=(0, 20), pady=2)
-            ttk.Label(slot, text=label + ': ', style='CardMuted.TLabel').pack(side='left')
-            value = tk.StringVar(master=self, value='Not connected')
-            ttk.Label(slot, textvariable=value, style='Card.TLabel').pack(side='left')
-            self.subscription_vars[category] = value
-        for column in range(3):
-            status_frame.columnconfigure(column, weight=1)
+            state = tk.StringVar(master=self, value='Not connected')
+            ttk.Label(alert_frame, textvariable=state, style='Card.TLabel').grid(
+                row=index, column=1, sticky='w', padx=(28, 0))
+            self.subscription_vars[category] = state
 
         rewards_frame = ttk.LabelFrame(self, text='Channel point rewards', style='Card.TLabelframe', padding=10)
         rewards_frame.pack(fill='x', pady=(0, 10))
