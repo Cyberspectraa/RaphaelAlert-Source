@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from scripts.release_metadata import build_release, parse_version
-from update_client import UpdateRejected
+from raphael.update_client import UpdateRejected
 
 class ReleaseMetadataTests(unittest.TestCase):
     def test_reads_final_installer_size_hash_and_single_checksum_line(self):
