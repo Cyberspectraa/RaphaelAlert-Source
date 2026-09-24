@@ -227,7 +227,9 @@ class TwitchEventSub:
                         or item.get('status') != 'enabled' or item.get('type') != name
                         or item.get('version') != version
                         or item.get('condition') != condition
-                        or item.get('transport') != transport):
+                        or not isinstance(item.get('transport'), dict)
+                        or item['transport'].get('method') != 'websocket'
+                        or item['transport'].get('session_id') != session_id):
                     raise EventSubHTTPError()
             except EventSubHTTPError as exc:
                 statuses[category] = ('permission_required' if exc.status in (401, 403)
