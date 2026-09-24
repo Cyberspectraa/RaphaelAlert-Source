@@ -1,0 +1,69 @@
+"""Pre-release regressions: source-free portable privacy checks and consistent version."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'raphael'))
+import app
+
+
+class ReleaseVersionTests(unittest.TestCase):
+    def test_application_and_build_defaults_are_v4492(self):
+        self.assertEqual(app.VERSION, '4.49.2')
+        build = (ROOT / 'scripts' / 'build-windows.ps1').read_text(encoding='utf-8')
+        installer = (ROOT / 'packaging' / 'Raphael.iss').read_text(encoding='utf-8')
+        self.assertIn("param([string]$Version = '4.49.2')", build)
+        self.assertIn('#define MyAppVersion "4.49.2"', installer)
+
+
+class PrivacyDiagnosticTests(unittest.TestCase):
+    def check(self, directory, *, frozen):
+        subject = SimpleNamespace(settings={})
+        with patch.object(app, 'BASE', Path(directory)):
+            with patch.object(app.sys, 'frozen', frozen, create=True):
+                return app.RaphaelApp._diag_test_privacy_boundary(subject)
+
+    def test_source_free_frozen_bundle_is_not_a_false_privacy_failure(self):
+        # Real portable EXEs intentionally exclude both plaintext Python files.
+        with tempfile.TemporaryDirectory() as path:
+            status, detail = self.check(path, frozen=True)
+        self.assertEqual(status, 'PASS', detail)
+        self.assertIn('runtime', detail.lower())
+
+    def test_frozen_runtime_rejects_retired_loaded_modules(self):
+        with tempfile.TemporaryDirectory() as path:
+            with patch.dict(sys.modules, {'discord.test_runtime': object()}):
+                status, detail = self.check(path, frozen=True)
+        self.assertEqual(status, 'FAIL', detail)
+
+    def test_unfrozen_missing_source_is_still_a_failure(self):
+        with tempfile.TemporaryDirectory() as path:
+            status, detail = self.check(path, frozen=False)
+        self.assertEqual(status, 'FAIL', detail)
+        self.assertIn('audit', detail.lower())
+
+    def test_unfrozen_source_audit_still_rejects_retired_runtime(self):
+        with tempfile.TemporaryDirectory() as path:
+            source = Path(path) / 'raphael'
+            source.mkdir()
+            (source / 'app.py').write_text('import sqlite3\n', encoding='utf-8')
+            (source / 'always_on.py').write_text('# clean\n', encoding='utf-8')
+            status, detail = self.check(path, frozen=False)
+        self.assertEqual(status, 'FAIL', detail)
+        self.assertIn('retired', detail.lower())
+
+    def test_runtime_rejects_retired_bundled_artifact(self):
+        with tempfile.TemporaryDirectory() as path:
+            (Path(path) / 'anime_memory_seed.zip').write_bytes(b'test only')
+            status, detail = self.check(path, frozen=True)
+        self.assertEqual(status, 'FAIL', detail)
+
+
+if __name__ == '__main__':
+    unittest.main()
