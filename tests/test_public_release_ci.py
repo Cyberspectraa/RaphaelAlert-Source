@@ -1,6 +1,5 @@
 """Keep the private candidate and public publisher separate."""
 from pathlib import Path
-import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +11,7 @@ class ReleaseBoundaryTests(unittest.TestCase):
         candidate = CANDIDATE.read_text(encoding='utf-8')
         self.assertNotIn('RAPHAEL_PUBLIC_RELEASE_TOKEN', candidate)
         self.assertNotIn('publish_release.py', candidate)
+        self.assertNotIn('scripts.publish_release', candidate)
         self.assertIn('contents: read', candidate)
 
     def test_publication_requires_manual_approved_environment(self):
@@ -20,10 +20,10 @@ class ReleaseBoundaryTests(unittest.TestCase):
         self.assertNotRegex(text, r'(?m)^  (?:push|pull_request|schedule):')
         self.assertIn('environment: raphael-public-release', text)
         self.assertIn('RAPHAEL_PUBLIC_RELEASE_TOKEN', text)
-        self.assertIn('publish_release.py', text)
+        self.assertIn('scripts.publish_release', text)
         self.assertIn('Scan installer', text)
         self.assertIn('Scan unpacked application', text)
-        self.assertLess(text.index('Scan installer'), text.index('publish_release.py'))
+        self.assertLess(text.index('Scan installer'), text.index('scripts.publish_release'))
         self.assertRegex(text, r'(?m)^permissions:\s*\n\s+contents: read')
 
 if __name__ == '__main__':
