@@ -1,7 +1,7 @@
-"""Opt-in public GitHub release checks and bounded installer download.
+"""On-demand HTTPS public-release checks and verified installer download.
 
-Checksums published by the same account are integrity checks, not independent
-publisher authentication. No polling, service or automatic installer launch.
+No background polling, shell execution, or Windows Security changes. The
+GitHub-published checksum confirms integrity, not independent publisher identity.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -93,17 +94,58 @@ def _check_release(release: Release) -> None:
         raise UpdateRejected('Invalid installer checksum')
 
 
-def download_verified(release: Release, updates_dir: Path) -> Path:
-    """Download on explicit approval; expose no .exe before size and SHA-256 pass.
+def _expected_path(release: Release, path: Path, updates_dir: Path) -> Path:
+    """Reject alternate paths and links before reading or launching an update."""
+    _check_release(release)
+    root = Path(updates_dir).resolve()
+    destination = root / release.name
+    candidate = Path(path).absolute()
+    if candidate != destination or candidate.is_symlink():
+        raise UpdateRejected('Installer is not the approved cached file')
+    return destination
 
-    Never executes the installer or modifies Windows Security settings.
+
+def verify_cached(release: Release, path: Path, updates_dir: Path | None = None) -> bool:
+    """Verify the exact cached EXE path, byte count, and digest every time."""
+    path = Path(path)
+    destination = _expected_path(release, path, updates_dir if updates_dir is not None else path.parent)
+    if not destination.is_file():
+        return False
+    try:
+        if destination.stat().st_size != release.size:
+            return False
+        digest = hashlib.sha256()
+        with destination.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(128 * 1024), b''):
+                digest.update(chunk)
+        return digest.hexdigest() == release.sha256.lower()
+    except OSError:
+        return False
+
+
+def download_verified(release: Release, updates_dir: Path, cancel: Callable[[], bool] | None = None) -> Path:
+    """Reuse only a freshly verified cached file; otherwise atomically download.
+
+    Cancellation and failure never expose an executable or execute one.
     """
     _check_release(release)
     updates_dir = Path(updates_dir).resolve()
     updates_dir.mkdir(parents=True, exist_ok=True)
+    destination = updates_dir / release.name
+    _expected_path(release, destination, updates_dir)
+    if cancel is not None and cancel():
+        raise UpdateRejected('Update download cancelled')
+    if verify_cached(release, destination, updates_dir):
+        return destination
+    # Never leave a corrupted old EXE visible if a replacement fails.
+    if destination.exists():
+        try:
+            destination.unlink()
+        except OSError as exc:
+            raise UpdateRejected('Could not remove an invalid cached installer') from exc
+
     req = Request(release.url, headers={'User-Agent': 'Raphael-TTS-Updates'})
     fd, part = tempfile.mkstemp(prefix='raphael-update-', suffix='.part', dir=updates_dir)
-    destination = updates_dir / release.name
     try:
         with os.fdopen(fd, 'wb') as stream:
             fd = -1
@@ -116,6 +158,8 @@ def download_verified(release: Release, updates_dir: Path) -> Path:
                     raise UpdateRejected('Installer download was not successful')
                 digest, count = hashlib.sha256(), 0
                 while True:
+                    if cancel is not None and cancel():
+                        raise UpdateRejected('Update download cancelled')
                     chunk = response.read(min(128 * 1024, release.size + 1 - count))
                     if not chunk:
                         break
@@ -124,6 +168,8 @@ def download_verified(release: Release, updates_dir: Path) -> Path:
                         raise UpdateRejected('Installer exceeds published size')
                     stream.write(chunk)
                     digest.update(chunk)
+                if cancel is not None and cancel():
+                    raise UpdateRejected('Update download cancelled')
                 if count != release.size or digest.hexdigest() != release.sha256.lower():
                     raise UpdateRejected('Installer size or checksum does not match the release')
             stream.flush()
