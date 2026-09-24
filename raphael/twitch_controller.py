@@ -184,8 +184,10 @@ class TwitchController:
                 if cancelled.is_set() or self._stopped:
                     return
                 self._change(status='pending', code=flow.get('user_code', ''))
-                # Only an explicit Sign in action triggers this browser opening.
-                self.browser_open('https://www.twitch.tv/activate')
+                # The auth layer has validated Twitch's HTTPS activation origin
+                # and path. Preserve its public-client/device-code query params:
+                # opening the bare /activate page can reject a valid user code.
+                self.browser_open(flow['verification_uri'])
                 identity = self.auth.poll_device_flow(flow, cancelled)
                 if not identity or cancelled.is_set() or self._stopped:
                     return
