@@ -27,6 +27,10 @@ _SUBSCRIPTION_LABELS = {
     'conflict': 'Already registered (HTTP 409)',
     'unsupported': 'Unsupported event version (HTTP 410)',
     'rate_limited': 'Rate limited (HTTP 429)',
+    'api_rejected': 'Twitch rejected request',
+    'service_unavailable': 'Twitch service error',
+    'request_failed': 'Request failed',
+    'response_rejected': 'Response not accepted',
 }
 
 
