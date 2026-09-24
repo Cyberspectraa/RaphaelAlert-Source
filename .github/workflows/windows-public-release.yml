@@ -1,0 +1,89 @@
+name: Raphael private release candidate (no publication)
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Next stable semantic version, e.g. 4.49.1'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build-and-scan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 65
+    env:
+      RELEASE_VERSION: ${{ inputs.release_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Validate version and stage release build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_VERSION.Length -gt 32 -or $env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unsupported stable release version' }
+          if ([version]$env:RELEASE_VERSION -le [version]'4.49.0') { throw 'Release must be newer than working 4.49.0 baseline' }
+          $path = 'raphael/app.py'
+          $original = 'VERSION = "4.48.0"'
+          $body = Get-Content -Path $path -Raw -Encoding utf8
+          if (($body -split [regex]::Escape($original)).Count -ne 2) { throw 'Baseline app version changed: release staging must be reviewed' }
+          [System.IO.File]::WriteAllText((Resolve-Path $path).Path, $body.Replace($original, "VERSION = `"$env:RELEASE_VERSION`""), (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "Staged private candidate v$env:RELEASE_VERSION in the checked-out runner only"
+      - name: Build candidate and run source audit and tests
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - name: Scan unpacked application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'dist/Raphael').Path
+          Update-MpSignature
+          Start-MpScan -ScanType CustomScan -ScanPath $app
+          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael' })
+          if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected the app; release blocked' }
+          Write-Host 'Runner scan completed without reported Raphael detections; owner-machine testing still required.'
+      - name: Compile conventional installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $compilerPath = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+          if (-not (Test-Path $compilerPath)) { throw 'Inno Setup compiler unavailable' }
+          $source = (Resolve-Path 'dist/Raphael').Path
+          & $compilerPath "/DMyAppVersion=$env:RELEASE_VERSION" "/DMySourceDir=$source" 'packaging/Raphael.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+          if (-not (Test-Path "release/Raphael-Setup-$env:RELEASE_VERSION.exe")) { throw 'Installer missing' }
+      - name: Scan installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Resolve-Path "release/Raphael-Setup-$env:RELEASE_VERSION.exe").Path
+          Update-MpSignature
+          Start-MpScan -ScanType CustomScan -ScanPath $installer
+          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -contains "file:_$installer" -or $_.Resources -match 'Raphael-Setup-' })
+          if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected installer; release blocked' }
+          Write-Host "Installer signature status: $((Get-AuthenticodeSignature -FilePath $installer).Status)"
+          Write-Host 'No matching runner detections; this is not a guarantee of safety.'
+      - name: Prepare exact-file release metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          py -3.13 -m scripts.release_metadata --version "$env:RELEASE_VERSION" --installer "release/Raphael-Setup-$env:RELEASE_VERSION.exe" --output 'release/release.json' --build-date "$(Get-Date -Format yyyy-MM-dd)"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path release/release.json)) { throw 'Release metadata generation failed' }
+      - name: Upload private candidate for owner machine testing and separate approval
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raphael-Approval-Pending-${{ inputs.release_version }}
+          path: |
+            release/Raphael-Setup-${{ inputs.release_version }}.exe
+            release/release.json
+          if-no-files-found: error
+          retention-days: 7
