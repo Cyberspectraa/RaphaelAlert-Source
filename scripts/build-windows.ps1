@@ -17,14 +17,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Tests failed; refusing build' }
 if ($LASTEXITCODE -ne 0) { throw 'Source audit failed; refusing build' }
 & $python -m PyInstaller --noconfirm --clean packaging\Raphael.spec
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'dist\Raphael\Raphael.exe')) { throw 'PyInstaller build failed' }
-# The public distribution must not include private source as readable data.
-# Python bytecode in PyInstaller can still be reverse engineered; this is a
-# plaintext-source hygiene check, not DRM or a security boundary.
+# Never put plaintext Python source or dependency lists in the public installer.
+# Bundled Python bytecode can still be reverse engineered; this is not DRM.
 $bundle = Join-Path $root 'dist/Raphael'
-$readableSource = @(Get-ChildItem -Path $bundle -Recurse -File | Where-Object {
-    $_.Extension -in @('*.py', '*.pyw') -or $_.Name -eq 'requirements.txt'
-})
-# Extension returns '.py' rather than '*.py'; check both explicitly.
 $readableSource = @(Get-ChildItem -Path $bundle -Recurse -File | Where-Object {
     $_.Extension -in @('.py', '.pyw') -or $_.Name -eq 'requirements.txt'
 })
@@ -32,5 +27,5 @@ if ($readableSource.Count -gt 0) {
     $readableSource | ForEach-Object { Write-Host "Blocked release file: $($_.FullName)" }
     throw 'Distribution includes plaintext application source or requirements; refusing build'
 }
-Write-Host 'Built dist\Raphael\Raphael.exe without plaintext application modules. Windows smoke and Defender checks required before releasing.'
+Write-Host 'Built dist\Raphael\Raphael.exe without plaintext Python source files. Windows smoke and Defender checks required before releasing.'
 # The installer is intentionally NOT produced automatically: no release without smoke and security gates.
