@@ -16,10 +16,15 @@ class PublicBundleHygieneTests(unittest.TestCase):
 
     def test_windows_build_fails_if_plaintext_private_source_is_in_distribution(self):
         build = (ROOT / 'scripts' / 'build-windows.ps1').read_text(encoding='utf-8')
-        self.assertIn("dist/Raphael", build)
-        self.assertIn("*.py", build)
-        self.assertIn("*.pyw", build)
+        self.assertIn('dist/Raphael', build)
+        self.assertIn('Get-ChildItem -Path $bundle -Recurse -File', build)
+        # The build uses extension comparison, not wildcard path patterns.
+        self.assertIn("'.py'", build)
+        self.assertIn("'.pyw'", build)
         self.assertIn("requirements.txt", build)
+        self.assertIn("if ($readableSource.Count -gt 0)", build)
+        self.assertIn("throw 'Distribution includes plaintext application source or requirements; refusing build'", build)
+        self.assertLess(build.index('PyInstaller --noconfirm'), build.index('Get-ChildItem -Path $bundle -Recurse -File'))
 
 
 if __name__ == '__main__':
