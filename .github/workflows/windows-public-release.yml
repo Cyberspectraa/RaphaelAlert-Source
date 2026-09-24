@@ -1,0 +1,81 @@
+name: Publish owner-tested Raphael installer (manual approval)
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Approved stable version, e.g. 4.49.1 (no v prefix)'
+        required: true
+        type: string
+      candidate_run_id:
+        description: 'Successful private installer candidate workflow run ID tested on your Windows PC'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: raphael-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    # This is a SECOND manual workflow dispatch after owner tests the private
+    # candidate: private GitHub plans cannot rely on environment reviewer rules.
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      RELEASE_VERSION: ${{ inputs.release_version }}
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify owner-selected private candidate run before retrieving its artifact
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_VERSION.Length -gt 32 -or $env:RELEASE_VERSION -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid stable release version' }
+          if ([version]$env:RELEASE_VERSION -lt [version]'4.49.1') { throw 'Unsupported release version' }
+          if ($env:CANDIDATE_RUN_ID -cnotmatch '^[1-9][0-9]{0,14}$') { throw 'Invalid private build run ID' }
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $url = "https://api.github.com/repos/Cyberspectraa/RaphaelAlert-Source/actions/runs/$env:CANDIDATE_RUN_ID"
+          $run = Invoke-RestMethod -Method Get -Uri $url -Headers $headers
+          if ($run.repository.full_name -cne 'Cyberspectraa/RaphaelAlert-Source' -or $run.event -cne 'workflow_dispatch' -or $run.conclusion -cne 'success' -or $run.status -cne 'completed' -or $run.head_branch -cne 'main' -or $run.head_sha -cne $env:GITHUB_SHA -or [string]$run.path -notmatch '(^|/)windows-installer-candidate\.yml(@|$)') {
+            throw 'Candidate did not pass the exact private main-branch workflow at this source commit'
+          }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Download EXACT previously tested private installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run_id }}
+          name: Raphael-Installer-Candidate-UNVERIFIED-${{ inputs.release_version }}
+          path: release
+      - name: Validate artifact and rescan EXE before making it public
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "release/Raphael-Setup-$env:RELEASE_VERSION.exe"
+          if (-not (Test-Path $installer)) { throw 'Approved installer missing from the selected private candidate' }
+          $line = (Get-Content 'release/SHA256.txt' -Raw).Trim()
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($line -cne "$hash  Raphael-Setup-$env:RELEASE_VERSION.exe") { throw 'Approved installer checksum mismatch' }
+          Update-MpSignature
+          Start-MpScan -ScanType CustomScan -ScanPath (Resolve-Path $installer).Path
+          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael-Setup-' })
+          if ($hits.Count -gt 0) { throw 'Defender detected the installer; public release blocked' }
+      - name: Publish only the approved EXE and generated release notes
+        shell: pwsh
+        env:
+          RAPHAEL_PUBLIC_RELEASE_TOKEN: ${{ secrets.RAPHAEL_PUBLIC_RELEASE_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:RAPHAEL_PUBLIC_RELEASE_TOKEN) { throw 'Set the scoped private-repository publishing secret first' }
+          python scripts/publish_release.py --version $env:RELEASE_VERSION --installer "release/Raphael-Setup-$env:RELEASE_VERSION.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing failed; public release was not completed' }

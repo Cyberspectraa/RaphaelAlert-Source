@@ -1,4 +1,4 @@
-"""Opt-in public GitHub release checks and bounded installer download.
+"""On-demand public GitHub release checks and bounded installer download.
 
 Checksums published by the same account are integrity checks, not independent
 publisher authentication. No polling, service or automatic installer launch.
@@ -93,17 +93,39 @@ def _check_release(release: Release) -> None:
         raise UpdateRejected('Invalid installer checksum')
 
 
-def download_verified(release: Release, updates_dir: Path) -> Path:
-    """Download on explicit approval; expose no .exe before size and SHA-256 pass.
-
-    Never executes the installer or modifies Windows Security settings.
-    """
+def verify_cached(release: Release, path: Path, updates_dir: Path) -> bool:
+    """Require the expected cache path, file size and SHA-256 before reuse."""
     _check_release(release)
-    updates_dir = Path(updates_dir).resolve()
+    path, updates_dir = Path(path), Path(updates_dir)
+    if path.is_symlink() or updates_dir.is_symlink() or path.resolve() != (updates_dir.resolve() / release.name):
+        return False
+    try:
+        if not path.is_file() or path.stat().st_size != release.size:
+            return False
+        sha = hashlib.sha256()
+        with path.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(128 * 1024), b''):
+                sha.update(chunk)
+        return sha.hexdigest() == release.sha256.lower()
+    except OSError:
+        return False
+
+
+def download_verified(release: Release, updates_dir: Path, cancel=None) -> Path:
+    """Atomically download only a matching release file; never execute it."""
+    _check_release(release)
+    updates_dir = Path(updates_dir)
+    if updates_dir.is_symlink():
+        raise UpdateRejected('Update folder must not be a symlink')
+    updates_dir = updates_dir.resolve()
     updates_dir.mkdir(parents=True, exist_ok=True)
+    destination = updates_dir / release.name
+    if verify_cached(release, destination, updates_dir):
+        return destination
+    if cancel is not None and cancel():
+        raise UpdateRejected('Update download cancelled')
     req = Request(release.url, headers={'User-Agent': 'Raphael-TTS-Updates'})
     fd, part = tempfile.mkstemp(prefix='raphael-update-', suffix='.part', dir=updates_dir)
-    destination = updates_dir / release.name
     try:
         with os.fdopen(fd, 'wb') as stream:
             fd = -1
@@ -116,6 +138,8 @@ def download_verified(release: Release, updates_dir: Path) -> Path:
                     raise UpdateRejected('Installer download was not successful')
                 digest, count = hashlib.sha256(), 0
                 while True:
+                    if cancel is not None and cancel():
+                        raise UpdateRejected('Update download cancelled')
                     chunk = response.read(min(128 * 1024, release.size + 1 - count))
                     if not chunk:
                         break
