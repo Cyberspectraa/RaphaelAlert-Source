@@ -18,19 +18,42 @@ _FAILURE_CATEGORIES = {
 }
 
 
+def _failure_category(code):
+    if code in _FAILURE_CATEGORIES:
+        return _FAILURE_CATEGORIES[code]
+    if code in (401, 403):
+        return 'permission_required'
+    if type(code) is not int or code == 0:
+        return 'request_failed'
+    if 500 <= code <= 599:
+        return 'service_unavailable'
+    return 'api_rejected'
+
+
 class _SubscriptionFailureProbe:
-    """Remember only HTTP status codes for a single subscription attempt."""
+    """Remember only bounded result categories for a single subscription attempt."""
     def __init__(self, delegate):
         self.delegate = delegate
         self.codes = {}
+        self.outcomes = {}
 
     def post_json(self, url, body, headers, timeout=10):
+        event_type = body.get('type') if isinstance(body, dict) else None
         try:
-            return self.delegate.post_json(url, body, headers, timeout=timeout)
+            response = self.delegate.post_json(url, body, headers, timeout=timeout)
         except EventSubHTTPError as exc:
-            if isinstance(body, dict) and isinstance(body.get('type'), str):
-                self.codes[body['type']] = exc.status
+            if isinstance(event_type, str):
+                self.codes[event_type] = exc.status
             raise
+        except Exception:
+            if isinstance(event_type, str):
+                self.outcomes[event_type] = 'request_failed'
+            raise
+        if isinstance(event_type, str):
+            # Base worker validates the complete response. If it rejects the
+            # response, report only that fact; never retain the raw payload.
+            self.outcomes[event_type] = 'received'
+        return response
 
 
 class RewardAwareEventSub(TwitchEventSub):
@@ -84,35 +107,40 @@ class RewardAwareEventSub(TwitchEventSub):
         return rewards
 
     def _subscribe(self, session_id):
-        # A fresh session cannot reuse the previous session's failure statuses.
+        # Fresh sessions cannot reuse an earlier session's failure categories.
         self._subscription_probe.codes.clear()
+        self._subscription_probe.outcomes.clear()
         super()._subscribe(session_id)
         if self._stop.is_set() or self._stopped:
             return
-        # The shared base worker labels all non-auth HTTP errors 'unavailable'.
-        # Refine ONLY failures observed by this attempt's bounded HTTP adapter;
-        # invalid payloads, network failures and missing scopes remain unchanged.
         refined = False
         with self._lock:
             for category, event_type, _version, _scope in _TYPES:
-                code = self._subscription_probe.codes.get(event_type)
-                label = _FAILURE_CATEGORIES.get(code)
-                if label and self._subscriptions.get(category) == 'unavailable':
+                if self._subscriptions.get(category) != 'unavailable':
+                    continue
+                if event_type in self._subscription_probe.codes:
+                    label = _failure_category(self._subscription_probe.codes[event_type])
+                else:
+                    outcome = self._subscription_probe.outcomes.get(event_type)
+                    label = ('response_rejected' if outcome == 'received' else
+                             'request_failed' if outcome == 'request_failed' else None)
+                if label:
                     self._subscriptions[category] = label
                     refined = True
         if refined:
             self._status_update('degraded')
-        # Fresh EventSub sessions require a fresh verified list; reconnect
-        # handoffs do not call _subscribe and retain existing verification.
+        # A reconnect handoff does not call _subscribe, preserving verified IDs.
         if self.snapshot()['subscriptions'].get('redemption') == 'active':
             self.refresh_rewards()
 
     def _reset_session(self):
         self._subscription_probe.codes.clear()
+        self._subscription_probe.outcomes.clear()
         self._reward_catalog.clear()
         super()._reset_session()
 
     def stop(self):
         self._subscription_probe.codes.clear()
+        self._subscription_probe.outcomes.clear()
         self._reward_catalog.clear()
         return super().stop()
