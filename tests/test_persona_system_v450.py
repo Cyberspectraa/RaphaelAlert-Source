@@ -118,6 +118,16 @@ class PersonaAppCleanupTests(unittest.TestCase):
         self.assertNotIn("Inner ring speed (deg/sec)", self.app)
         self.assertNotIn("Contrast outline width", self.app)
 
+    def test_voice_gender_ui_and_sapi_routing_are_persona_aware(self):
+        self.assertIn('"default_voice_gender": "Female"', self.app)
+        self.assertIn('text="Default persona voice"', self.app)
+        self.assertIn('values=DEFAULT_VOICE_GENDERS', self.app)
+        self.assertIn('desired_gender = voice_gender_preference(self.settings)', self.app)
+        self.assertIn('if normalize_persona(self.settings) == "default":', self.app)
+        self.assertIn('if desired_gender == "Male":', self.app)
+        self.assertIn('token.GetAttribute("Gender")', self.app)
+        self.assertIn('"default_voice_gender": "Female"', self.config)
+
     def test_persona_tts_drives_live_visual_waveform(self):
         # Regression: v4.50 renamed the TTS playback label to persona_voice while
         # AudioRouter still listened only for raphael_voice, leaving the speaking
