@@ -208,17 +208,8 @@ def safe_text(value, max_len=100):
     return text[:max_len]
 
 
-# These labels are never persisted as automatic profile facts. They also act as
-# hard boundaries so a field such as ``Pronouns: Any!! Age: 23`` cannot absorb
-# the sensitive field that follows it on the same line.
-
-
-# Private/non-profile labels still count as hard boundaries. They are recognised
-# only to stop adjacent allow-listed fields and are never persisted themselves.
-
-
 # Stream-safe identity filter.  These terms are intentionally kept inside the
-# speech boundary: display identities remain untouched, while Raphael never
+# speech boundary: display identities remain untouched, while the active persona never
 # needs to pronounce a clearly abusive/slur-like live username.  The detector also
 # checks common Unicode/font and light leetspeak obfuscation.
 _USERNAME_SAFETY_COMPACT_TERMS = (
@@ -3880,7 +3871,7 @@ class RaphaelApp:
         self.dashboard_vars = {
             "state": tk.StringVar(value=self.status_var.get()),
             "connection": tk.StringVar(value=self.connection_state),
-            "profile": tk.StringVar(value=str(self.settings.get("stream_profile", "Normal"))),
+            "preset": tk.StringVar(value=str(self.settings.get("stream_profile", "Normal"))),
             "visuals": tk.StringVar(value="RUNNING" if self.settings.get("overlay_enabled", True) else "DISABLED"),
             "audio": tk.StringVar(value=str(self.settings.get("audio_output", "Default audio device"))),
             "persona": tk.StringVar(value=persona_label(self.settings)),
@@ -4044,9 +4035,9 @@ class RaphaelApp:
         self.preset_var = tk.StringVar(value=str(self.settings.get("stream_profile", "Normal")))
         ttk.Combobox(preset_row, textvariable=self.preset_var, values=tuple(STREAM_PRESETS.keys()), state="readonly", width=28).pack(side="left")
         ttk.Button(preset_row, text="Apply", command=self.apply_stream_preset).pack(side="left", padx=(8, 0))
-        self.auto_profile_var = tk.BooleanVar(value=bool(self.settings.get("auto_stream_profile_enabled", True)))
+        self.auto_preset_var = tk.BooleanVar(value=bool(self.settings.get("auto_stream_profile_enabled", True)))
         self.startup_prepare_var = tk.BooleanVar(value=bool(self.settings.get("startup_auto_prepare", True)))
-        ttk.Checkbutton(stream, text="Choose stream preset automatically from live viewer count", variable=self.auto_profile_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 2))
+        ttk.Checkbutton(stream, text="Choose stream preset automatically from live viewer count", variable=self.auto_preset_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 2))
         ttk.Checkbutton(stream, text="Prepare stream automatically when the app starts", variable=self.startup_prepare_var).grid(row=2, column=0, columnspan=2, sticky="w", pady=(3, 2))
         ttk.Label(stream, text="Recommended: starts health checks and keeps the TikFinity bridge ready/retrying until TikFinity is available. No speech or test events are generated.", style="CardMuted.TLabel", wraplength=760).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 4))
         stream.columnconfigure(1, weight=1)
@@ -4067,7 +4058,7 @@ class RaphaelApp:
             ("Announce new followers", self.follow_allowed_var),
             ("Acknowledge gifts", self.gift_allowed_var),
             ("Announce moderator joins", self.moderator_join_var),
-            ("Automatic stream preset", self.auto_profile_var),
+            ("Automatic stream preset", self.auto_preset_var),
         ]
         for i, (label, var) in enumerate(permission_items):
             ttk.Checkbutton(permissions, text=label, variable=var).grid(row=1 + i // 2, column=i % 2, sticky="w", padx=(0, 20), pady=5)
@@ -4499,7 +4490,7 @@ class RaphaelApp:
         preset_text = str(self.settings.get("stream_profile", "Normal"))
         if action_allowed(self.settings, "auto_profile"):
             preset_text += " • AUTO"
-        self.dashboard_vars["profile"].set(preset_text)
+        self.dashboard_vars["preset"].set(preset_text)
         self.dashboard_vars["visuals"].set("RUNNING" if self.settings.get("overlay_enabled", True) else "DISABLED")
         selected_audio = str(self.settings.get("audio_output", "Default audio device"))
         if selected_audio != "Default audio device" and selected_audio not in self.audio.device_map:
@@ -4598,7 +4589,7 @@ class RaphaelApp:
             return False
         self.settings["stream_profile"] = name
         self.settings.update(preset)
-        if hasattr(self, "profile_var"):
+        if hasattr(self, "preset_var"):
             self.preset_var.set(name)
         for key, value in preset.items():
             ent = self.entries.get(key)
@@ -4853,7 +4844,7 @@ class RaphaelApp:
             updated["alert_sound_enabled"] = bool(self.chime_var.get())
             updated["gift_batch_enabled"] = bool(self.gift_batch_var.get())
             updated["follow_batch_enabled"] = bool(self.follow_batch_var.get())
-            updated["auto_stream_profile_enabled"] = bool(self.auto_profile_var.get())
+            updated["auto_stream_profile_enabled"] = bool(self.auto_preset_var.get())
             updated["allow_follow_announcements"] = bool(self.follow_allowed_var.get())
             updated["allow_gift_announcements"] = bool(self.gift_allowed_var.get())
             updated["announce_moderator_joins"] = bool(self.moderator_join_var.get())
