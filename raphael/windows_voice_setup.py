@@ -96,7 +96,7 @@ def install_uk_tts_capability(timeout: float = 900.0) -> tuple[bool, str]:
     state = capability_state()
     if state == "Installed":
         return True, "Official UK Windows Text-to-Speech voices were installed."
-    return True, "Windows completed voice setup. Restart Raphael so SAPI can refresh its voice list."
+    return True, "Windows completed voice setup. Restart Raphael if the modern Windows voice list does not refresh immediately."
 
 
 def open_speech_settings() -> bool:
