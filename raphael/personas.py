@@ -7,6 +7,7 @@ cross-persona tuning such as base pace, volume and expression level.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import hashlib
 
 
 PERSONA_EXPRESSIONS = ("Precise", "Balanced", "Characterful")
@@ -43,9 +44,9 @@ PERSONAS = {
     },
     "hyperactive_robot": {
         "label": "Hyperactive Robot",
-        "description": "Fast, excitable robot banter with a male voice and the clean orb visual recoloured in warm amber/gold.",
+        "description": "Fast, needy, overconfident comic robot banter with a bright male voice and warm amber/gold visual.",
         "voice_preferences": ("david", "mark", "guy", "george", "richard"),
-        "pace_offset": 24,
+        "pace_offset": 14,
         "visual_profile": "clean_orb_robot",
         "visual_motion": {"outer_speed": 7.0, "inner_speed": -2.0},
         "voice_effects": {
@@ -53,6 +54,9 @@ PERSONAS = {
             "echo_delay_ms": 24,
             "echo_mix": 0.12,
             "echo_decay": 0.20,
+            "pitch_factor": 1.08,
+            "presence_boost": 0.18,
+            "robot_drive": 1.10,
         },
     },
 }
@@ -159,6 +163,32 @@ def _join(items) -> str:
     return ", ".join(values[:-1]) + f", and {values[-1]}"
 
 
+def _robot_pick(seed, options) -> str:
+    """Choose a stable original robot aside without making alerts repetitive."""
+    options = tuple(str(option) for option in options if str(option))
+    if not options:
+        return ""
+    digest = hashlib.sha256(str(seed).encode("utf-8", errors="replace")).digest()
+    return options[int.from_bytes(digest[:4], "big") % len(options)]
+
+
+def _robot_aside(seed, expression="Balanced") -> str:
+    expression = persona_expression(expression)
+    balanced = (
+        "I knew the recruitment beacon was working.",
+        "My social-success meter just made a very confident noise.",
+        "Excellent. Another witness to my operational brilliance.",
+        "Fantastic! I am updating my imaginary performance review immediately.",
+    )
+    characterful = (
+        "This was absolutely part of my master plan. Please do not inspect the plan.",
+        "My confidence module is now operating far beyond manufacturer recommendations.",
+        "I would celebrate responsibly, but that feature was apparently optional.",
+        "Great news! My approval rating has increased according to a survey I conducted on myself.",
+    )
+    return _robot_pick(seed, characterful if expression == "Characterful" else balanced)
+
+
 def compose_follow(persona, names, *, expression="Balanced", total=None, **_legacy) -> str:
     persona = normalize_persona(persona)
     expression = persona_expression(expression)
@@ -182,15 +212,13 @@ def compose_follow(persona, names, *, expression="Balanced", total=None, **_lega
             user = names[0]
             if expression == "Precise":
                 return f"Follower detected: {user}."
-            if expression == "Characterful":
-                return f"Hey, {user}! New follower detected! Welcome aboard! My popularity sensors are having a fantastic day."
-            return f"Hey, {user}! New follower detected! Welcome aboard!"
+            aside = _robot_aside(f"follow:{user}", expression)
+            return f"Hey, {user}! New follower detected! Welcome aboard! {aside}"
         subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} new people"
         if expression == "Precise":
             return f"Follower burst detected: {subject}."
-        if expression == "Characterful":
-            return f"Incoming followers! {subject} just joined us. Welcome aboard! The sensors are going wild."
-        return f"Incoming followers! {subject} just joined us. Welcome aboard!"
+        aside = _robot_aside(f"follow-burst:{subject}:{total}", expression)
+        return f"Incoming followers! {subject} just joined us! Welcome aboard! {aside}"
 
     if total == 1 and names:
         user = names[0]
@@ -227,15 +255,25 @@ def compose_gift(persona, names, gifts_text, *, expression="Balanced", total=Non
             user = names[0]
             if expression == "Precise":
                 return f"Gift detected: {user} sent {gifts_text}."
-            if expression == "Characterful":
-                return f"Whoa! {user} sent {gifts_text}! Thank you! My gratitude circuits are officially overloaded."
-            return f"Whoa! {user} sent {gifts_text}! Thank you!"
+            aside = _robot_pick(
+                f"gift:{user}:{gifts_text}:{expression}",
+                (
+                    "My gratitude circuits are now making extremely expensive noises.",
+                    "Wonderful! I am filing this under proof that people adore me.",
+                    "Amazing! My financial-advice module has no idea what this means, but I am thrilled.",
+                    "Thank you! I promise to spend this entirely on imaginary robot maintenance.",
+                ) if expression == "Characterful" else (
+                    "My gratitude circuits are lighting up.",
+                    "Excellent! The generosity alarm works.",
+                    "Fantastic! I am choosing to take partial credit for this.",
+                ),
+            )
+            return f"Whoa! {user} sent {gifts_text}! Thank you! {aside}"
         subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} generous viewers"
         if expression == "Precise":
             return f"Gift burst detected from {subject}."
-        if expression == "Characterful":
-            return f"Gift storm! Gifts came in from {subject}! Thank you all! My circuits approve."
-        return f"Gift storm! Gifts came in from {subject}! Thank you all!"
+        aside = _robot_aside(f"gift-burst:{subject}:{total}", expression)
+        return f"Gift storm! Gifts came in from {subject}! Thank you all! {aside}"
 
     if total <= 1 and names:
         user = names[0]
@@ -265,8 +303,8 @@ def compose_moderator_join(persona, user, expression="Balanced", **_legacy) -> s
         if expression == "Precise":
             return f"Moderator detected: {user}."
         if expression == "Characterful":
-            return f"Security bot detected! Moderator {user} just joined. Everybody act natural."
-        return f"Security bot detected! Moderator {user} just joined."
+            return f"Security bot detected! Moderator {user} just joined! I have been behaving perfectly. Do not request evidence."
+        return f"Security bot detected! Moderator {user} just joined! Everybody look professionally innocent."
     if expression == "Precise":
         return f"Notice. Moderator {user} joined the stream."
     if expression == "Characterful":
@@ -325,22 +363,60 @@ def compose_twitch_persona(
                 return f"{user} cheered {count} Bits."
             return f"{user} redeemed {title}."
         if category == "follow":
-            line = f"Twitch follower detected! {user}, welcome aboard!"
-            return line + (" Popularity sensors rising!" if expression == "Characterful" else "")
+            return f"Twitch follower detected! {user}, welcome aboard! {_robot_aside(f'twitch-follow:{user}', expression)}"
         if category == "subscription":
-            line = f"Subscription acquired! {user} subscribed on Twitch! Excellent!"
-            return line + (" The subscription counter is extremely pleased." if expression == "Characterful" else "")
+            aside = _robot_pick(
+                f"sub:{user}:{expression}",
+                (
+                    "Excellent! I am adding this to my extremely legitimate success statistics.",
+                    "Fantastic! The subscription counter and I are both emotionally overwhelmed.",
+                    "Wonderful! I knew my irresistible broadcast-adjacent charisma would pay off.",
+                ),
+            )
+            return f"Subscription acquired! {user} subscribed on Twitch! {aside}"
         if category == "gift_subscription":
-            line = f"Whoa! {user} gifted {count} Twitch {sub_noun}! Heroic!"
-            return line + (" Generosity circuits overloaded!" if expression == "Characterful" else "")
+            aside = _robot_pick(
+                f"gift-sub:{user}:{count}:{expression}",
+                (
+                    "Generosity circuits overloaded! Somebody locate a tiny robot accountant.",
+                    "Heroic! I am awarding you a completely unofficial medal.",
+                    "Amazing! The community just became mathematically more popular.",
+                ),
+            )
+            return f"Whoa! {user} gifted {count} Twitch {sub_noun}! {aside}"
         if category == "raid":
-            line = f"Incoming raid! {user} brought {count} {viewer_noun}! Everybody look busy!"
-            return line + (" I was definitely prepared for this." if expression == "Characterful" else "")
+            aside = _robot_pick(
+                f"raid:{user}:{count}:{expression}",
+                (
+                    "This is fine! I trained for exactly zero seconds and feel completely prepared.",
+                    "Excellent! Activate the emergency welcome protocol I definitely invented earlier.",
+                    "Everybody look busy! I will handle morale by loudly announcing that morale is excellent.",
+                ) if expression == "Characterful" else (
+                    "Everybody look busy! Welcome, incoming humans!",
+                    "Emergency welcome protocol activated! Probably.",
+                    "Fantastic! More people to appreciate my flawless hosting technique.",
+                ),
+            )
+            return f"Incoming raid! {user} brought {count} {viewer_noun}! {aside}"
         if category == "cheer":
-            line = f"Bits detected! {user} cheered {count} Bits! My circuits approve!"
-            return line + (" Maximum approval achieved!" if expression == "Characterful" else "")
-        line = f"Button pressed! {user} redeemed {title} on Twitch!"
-        return line + (" Excellent button-pressing technique." if expression == "Characterful" else "")
+            aside = _robot_pick(
+                f"cheer:{user}:{count}:{expression}",
+                (
+                    "My circuits approve and, for once, the circuits are correct.",
+                    "Excellent! Tiny digital applause units detected.",
+                    "Fantastic! I am pretending I understand the Bit economy perfectly.",
+                ),
+            )
+            return f"Bits detected! {user} cheered {count} Bits! {aside}"
+        aside = _robot_pick(
+            f"redeem:{user}:{title}:{expression}",
+            (
+                "Button-pressing competence confirmed.",
+                "Request accepted! My authority remains entirely self-appointed.",
+                "Excellent choice! I was hoping somebody would press that.",
+            ),
+        )
+        return f"Button pressed! {user} redeemed {title} on Twitch! {aside}"
 
     if persona == "default":
         if category == "follow":
@@ -391,5 +467,5 @@ def diagnostic_line(persona) -> str:
     if persona == "default":
         return "Speech system test successful."
     if persona == "hyperactive_robot":
-        return "Voice systems online! Test successful! Woo!"
+        return "Voice systems online! Test successful! Excellent. I remain alarmingly operational!"
     return "Notice. Speech system test successful."
