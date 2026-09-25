@@ -1959,6 +1959,59 @@ class AudioRouter:
             out *= 32700.0 / peak
         return out.astype(np.int16)
 
+    def apply_voice_character(self, audio, rate):
+        """Apply subtle persona-owned timbre shaping before echo/gain.
+
+        Hyperactive Robot gets a slightly brighter/higher comic-robot delivery
+        without cloning or bundling any protected character voice. Other
+        personas pass through unchanged.
+        """
+        if np is None:
+            return audio
+        effects = voice_effects(self.settings)
+        try:
+            pitch = max(0.96, min(1.12, float(effects.get("pitch_factor", 1.0))))
+            presence = max(0.0, min(0.30, float(effects.get("presence_boost", 0.0))))
+            drive = max(1.0, min(1.30, float(effects.get("robot_drive", 1.0))))
+        except Exception:
+            pitch, presence, drive = 1.0, 0.0, 1.0
+
+        if abs(pitch - 1.0) < 0.005 and presence <= 0.001 and drive <= 1.001:
+            return audio
+
+        source = audio.astype(np.float32, copy=False)
+        if source.ndim == 1:
+            source = source.reshape((-1, 1))
+
+        # Shorten the PCM stream while keeping the playback sample rate fixed:
+        # a restrained pitch/speed lift that keeps speech intelligible.
+        if abs(pitch - 1.0) >= 0.005 and len(source) > 8:
+            frames = max(1, int(round(len(source) / pitch)))
+            positions = np.arange(frames, dtype=np.float64) * pitch
+            positions = np.minimum(positions, len(source) - 1)
+            old = np.arange(len(source), dtype=np.float64)
+            shifted = np.empty((frames, source.shape[1]), dtype=np.float32)
+            for channel in range(source.shape[1]):
+                shifted[:, channel] = np.interp(positions, old, source[:, channel])
+            source = shifted
+
+        normal = source / 32768.0
+        if presence > 0.001 and len(normal) > 1:
+            delta = np.zeros_like(normal)
+            delta[1:] = normal[1:] - normal[:-1]
+            normal = normal + delta * (presence * 1.8)
+
+        if drive > 1.001:
+            normal = np.tanh(normal * drive) / np.tanh(drive)
+
+        out = np.clip(normal * 32767.0, -32768.0, 32767.0).astype(np.int16)
+        self.log.info(
+            f"Persona timbre | persona={persona_label(self.settings)!r} | "
+            f"pitch_factor={pitch:.3f} | presence={presence:.3f} | drive={drive:.3f}",
+            gui=False,
+        )
+        return out
+
     def apply_voice_gain(self, audio):
         """Boost the active persona voice after SAPI/effects with a soft limiter.
 
@@ -2549,6 +2602,9 @@ class WindowsSpeech:
             stage = "processing"
             self._set_stage(cycle_id, stage)
             audio, sr = self.audio.read_wav(temp)
+            characterizer = getattr(self.audio, "apply_voice_character", None)
+            if callable(characterizer):
+                audio = characterizer(audio, sr)
             audio = self.audio.apply_echo(audio, sr)
             audio = self.audio.apply_voice_gain(audio)
             effects = voice_effects(self.settings)
