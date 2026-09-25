@@ -4336,6 +4336,11 @@ class RaphaelApp:
         ttk.Label(savebar, text="Settings are stored locally for this Windows user and carry forward to future versions.", style="Muted.TLabel").pack(side="left")
         ttk.Button(savebar, text="Save Configuration", style="Accent.TButton", command=self.save_config).pack(side="right")
 
+    def _mark_restart_required(self, reason):
+        self.status_var.set("RESTART REQUIRED")
+        self.footer_var.set(f"{reason} saved • restart Raphael to apply")
+        messagebox.showinfo("Restart required", f"{reason} has been saved.\n\nRestart Raphael to apply it safely.")
+
     def apply_persona(self):
         """Apply the selected assistant persona immediately and persist it."""
         before = normalize_persona(self.settings)
