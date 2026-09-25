@@ -5,11 +5,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "raphael"))
 from personas import (
+    PERSONA_EXPRESSIONS,
+    DEFAULT_VOICE_GENDERS,
     persona_choices,
     persona_id_from_label,
     persona_label,
     normalize_persona,
     voice_preferences,
+    default_voice_gender,
+    voice_gender_preference,
     pace_offset,
     persona_visual_profile,
     voice_effects,
@@ -50,6 +54,21 @@ class PersonaTests(unittest.TestCase):
         self.assertEqual(default, "Lumen sent a Rose. Thank you!")
         self.assertIn("Notice.", raphael)
         self.assertIn("Whoa!", robot)
+
+    def test_voice_gender_contract(self):
+        self.assertEqual(DEFAULT_VOICE_GENDERS, ("Female", "Male"))
+        self.assertEqual(default_voice_gender({}), "Female")
+        self.assertEqual(default_voice_gender({"default_voice_gender": "Male"}), "Male")
+        self.assertEqual(voice_gender_preference({"assistant_persona": "default"}), "Female")
+        self.assertEqual(
+            voice_gender_preference({"assistant_persona": "default", "default_voice_gender": "Male"}),
+            "Male",
+        )
+        self.assertEqual(
+            voice_gender_preference({"assistant_persona": "hyperactive_robot", "default_voice_gender": "Female"}),
+            "Male",
+        )
+        self.assertIsNone(voice_gender_preference({"assistant_persona": "raphael"}))
 
     def test_voice_and_visual_identity_are_persona_specific(self):
         self.assertEqual(voice_preferences("default"), ())
