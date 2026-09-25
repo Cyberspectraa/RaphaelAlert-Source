@@ -87,6 +87,23 @@ class PersonaTests(unittest.TestCase):
             visual_motion("default"),
         )
 
+    def test_robot_personality_is_stable_but_more_characterful(self):
+        first = compose_follow("hyperactive_robot", ["Astra"], expression="Characterful")
+        second = compose_follow("hyperactive_robot", ["Astra"], expression="Characterful")
+        self.assertEqual(first, second)
+        self.assertIn("New follower detected!", first)
+        self.assertGreater(len(first), len("Hey, Astra! New follower detected! Welcome aboard!"))
+
+    def test_robot_voice_processing_is_brighter_without_affecting_other_personas(self):
+        robot = voice_effects("hyperactive_robot")
+        default = voice_effects("default")
+        raphael = voice_effects("raphael")
+        self.assertGreater(float(robot["pitch_factor"]), 1.0)
+        self.assertGreater(float(robot["presence_boost"]), 0.0)
+        self.assertGreater(float(robot["robot_drive"]), 1.0)
+        self.assertNotIn("pitch_factor", default)
+        self.assertNotIn("pitch_factor", raphael)
+
     def test_other_alert_classes_are_persona_aware(self):
         self.assertIn("Security bot detected!", compose_moderator_join("hyperactive_robot", "Nova", "Balanced"))
         self.assertIn(
