@@ -98,6 +98,24 @@ class PersonaAppCleanupTests(unittest.TestCase):
         self.assertNotIn("The individual known as", self.app)
         self.assertNotIn("Voice processing / echo", self.app)
 
+    def test_raphael_visual_fidelity_tuning_is_preserved_but_not_exposed_as_generic_ui(self):
+        for key, value in (
+            ("overlay_ring_speed_dps", "10.0"),
+            ("overlay_inner_speed_dps", "-3.5"),
+            ("overlay_contrast_width", "2.0"),
+        ):
+            with self.subTest(key=key):
+                self.assertIn(f'"{key}": {value}', self.app)
+                self.assertIn(f'"{key}": {value}', self.config)
+        self.assertIn('if self.visual_persona == "raphael":', self.app)
+        self.assertIn('self.settings.get("overlay_ring_speed_dps", 10.0)', self.app)
+        self.assertIn('self.settings.get("overlay_inner_speed_dps", -3.5)', self.app)
+        self.assertIn('self.settings.get("overlay_contrast_width", 2.0)', self.app)
+        self.assertIn("settings.pre-profile-retirement.json", self.app)
+        self.assertNotIn("Outer ring speed (deg/sec)", self.app)
+        self.assertNotIn("Inner ring speed (deg/sec)", self.app)
+        self.assertNotIn("Contrast outline width", self.app)
+
     def test_visual_ui_is_persona_generic(self):
         self.assertIn("Enable Persona Visual", self.app)
         self.assertIn("Persona Visuals", self.app)
