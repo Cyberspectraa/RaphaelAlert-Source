@@ -30,7 +30,7 @@ PERSONAS = {
         "label": "Raphael",
         "description": "Calm, precise and formal with the classic cyan/amber seal visual.",
         "voice_preferences": ("jenny", "aria", "zira", "hazel"),
-        "pace_offset": -4,
+        "pace_offset": 0,
         "visual_profile": "raphael_seal",
         "visual_motion": {"outer_speed": 10.0, "inner_speed": -3.5},
         "voice_effects": {
