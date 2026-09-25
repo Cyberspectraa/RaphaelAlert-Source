@@ -1,5 +1,6 @@
 """Live-owner regression: device activation URL and visible Twitch tab must be usable."""
 from pathlib import Path
+import gc
 import sys
 import threading
 import time
@@ -63,6 +64,8 @@ class TwitchTabThemeRegression(unittest.TestCase):
         controller = Mock()
         controller.snapshot.return_value = {'status': 'disconnected', 'enabled_categories': {},
              'rewards_available': False, 'rewards': [], 'enabled_rewards': [], 'subscription_status': {}}
+        tab = None
+        sections = None
         try:
             tab = TwitchTab(root, controller)
             self.assertEqual(tab.cget('style'), 'Panel.TFrame')
@@ -72,9 +75,17 @@ class TwitchTabThemeRegression(unittest.TestCase):
                 self.assertEqual(section.cget('style'), 'Card.TLabelframe')
             self.assertEqual(tab.login_button.cget('style'), 'Secondary.TButton')
             self.assertEqual(tab.category_buttons['follow'].cget('style'), 'TCheckbutton')
-            tab.destroy()
         finally:
+            # Tcl variables can be held in Python reference cycles even after
+            # destroy(). Collect while still on the Tk owner thread, before
+            # the following controller test starts a background login worker.
+            if tab is not None:
+                tab.destroy()
             root.destroy()
+            sections = None
+            tab = None
+            controller = None
+            gc.collect()
 
 
 if __name__ == '__main__':
