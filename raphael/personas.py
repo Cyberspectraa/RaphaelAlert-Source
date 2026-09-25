@@ -45,18 +45,19 @@ PERSONAS = {
     "hyperactive_robot": {
         "label": "Hyperactive Robot",
         "description": "Fast, needy, overconfident comic robot banter with a bright male voice and warm amber/gold visual.",
-        "voice_preferences": ("david", "mark", "guy", "george", "richard"),
-        "pace_offset": 14,
+        "voice_preferences": ("george", "david", "guy", "mark", "richard"),
+        "pace_offset": 7,
         "visual_profile": "clean_orb_robot",
         "visual_motion": {"outer_speed": 7.0, "inner_speed": -2.0},
         "voice_effects": {
             "echo_enabled": True,
-            "echo_delay_ms": 24,
-            "echo_mix": 0.12,
-            "echo_decay": 0.20,
-            "pitch_factor": 1.08,
-            "presence_boost": 0.18,
-            "robot_drive": 1.10,
+            "echo_delay_ms": 17,
+            "echo_mix": 0.10,
+            "echo_decay": 0.12,
+            "pitch_factor": 1.14,
+            "bass_cut_hz": 165.0,
+            "presence_boost": 0.24,
+            "robot_drive": 1.06,
         },
     },
 }
@@ -175,16 +176,18 @@ def _robot_pick(seed, options) -> str:
 def _robot_aside(seed, expression="Balanced") -> str:
     expression = persona_expression(expression)
     balanced = (
-        "I knew the recruitment beacon was working.",
-        "My social-success meter just made a very confident noise.",
-        "Excellent. Another witness to my operational brilliance.",
-        "Fantastic! I am updating my imaginary performance review immediately.",
+        "I knew the recruitment beacon was working! Mostly. Definitely mostly.",
+        "Excellent! You do like me. I was statistically certain. Almost.",
+        "Fantastic! Please remain impressed while I pretend this was completely planned.",
+        "Great! Another person has voluntarily entered my area of responsibility. No pressure!",
+        "My confidence meter just jumped to a medically unnecessary level.",
     )
     characterful = (
-        "This was absolutely part of my master plan. Please do not inspect the plan.",
-        "My confidence module is now operating far beyond manufacturer recommendations.",
-        "I would celebrate responsibly, but that feature was apparently optional.",
-        "Great news! My approval rating has increased according to a survey I conducted on myself.",
+        "This was absolutely part of my master plan! Please do not inspect the plan. It is mostly arrows.",
+        "My confidence module is at maximum! My panic module is also at maximum! Great design!",
+        "Fantastic! Success! I would like everyone to remember this exact moment and forget the previous several.",
+        "Great news! My approval rating is soaring according to a survey conducted exclusively by me.",
+        "I am handling this brilliantly! If anyone asks, the smoke is decorative.",
     )
     return _robot_pick(seed, characterful if expression == "Characterful" else balanced)
 
