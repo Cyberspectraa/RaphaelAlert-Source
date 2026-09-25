@@ -21,7 +21,7 @@ from collections import deque
 from urllib.parse import urlparse
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 from queue_freshness import stamp_job, stale_job
 from twitch_events import TwitchAlert, compose_twitch
 from twitch_queue_policy import twitch_event_enabled, twitch_queue_priority
@@ -33,6 +33,8 @@ from twitch_ui import TwitchTab
 from visual_themes import (
     GreatSageRenderer, normalize_visual_theme, visual_theme_label, VISUAL_THEMES,
 )
+from profiles import ProfileStore, ProfileError
+from ui_themes import UI_THEMES, ui_palette
 
 try:
     import numpy as np
@@ -51,7 +53,7 @@ from always_on import TrayController, WindowsStartupManager, tray_library_availa
 from runtime_paths import resource_root, install_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.49.2"
+VERSION = "4.50.0"
 BASE = resource_root()
 INSTALL_BASE = install_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
@@ -80,6 +82,7 @@ DATA_DIR = _resolve_persistent_data_dir()
 CONFIG_PATH = DATA_DIR / "settings.json"
 CONFIG_BACKUP_PATH = DATA_DIR / "settings.backup.json"
 PERSISTENCE_MIGRATION = []
+PROFILE_STORE = None
 
 # Ensure the persistent directory exists before settings/logging work begins.
 # The Windows launcher/installer also creates this folder as a second safeguard.
@@ -398,7 +401,19 @@ def _migrate_persistent_file(target: Path, seed: Path, filename: str):
 
 
 def load_settings():
+    global CONFIG_PATH, CONFIG_BACKUP_PATH, PROFILE_STORE
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    state_was_present = (DATA_DIR / "app_state.json").is_file()
+    if PROFILE_STORE is None:
+        PROFILE_STORE = ProfileStore(DATA_DIR, DEFAULTS)
+    PROFILE_STORE.initialize()
+    CONFIG_PATH = PROFILE_STORE.active_settings_path()
+    CONFIG_BACKUP_PATH = PROFILE_STORE.active_backup_path()
+    if not state_was_present:
+        active = PROFILE_STORE.active_profile()
+        PERSISTENCE_MIGRATION.append(
+            f"v4.50 user profile initialized: {active['name']} | legacy files preserved"
+        )
     _migrate_persistent_file(CONFIG_PATH, SEED_CONFIG_PATH, "settings.json")
     data = dict(DEFAULTS)
     loaded = None
@@ -3591,13 +3606,35 @@ class Tikfinity:
 
 
 class RaphaelApp:
-    BG = "#0A0E14"; PANEL = "#111720"; CYAN = "#FFB14D"; WHITE = "#FFF5E8"; MUTED = "#B7A18C"; PINK = "#FF7A1A"
+    BG = "#FFFFFF"; PANEL = "#F5F6F8"; CARD = "#FFFFFF"
+    CYAN = "#2F6FED"; WHITE = "#171A1F"; MUTED = "#606773"; PINK = "#2F6FED"
+
+    def _load_application_palette(self):
+        self.PALETTE = ui_palette(self.ui_theme_mode)
+        self.BG = self.PALETTE["bg"]
+        self.PANEL = self.PALETTE["panel"]
+        self.CARD = self.PALETTE["card"]
+        self.CYAN = self.PALETTE["accent"]
+        self.WHITE = self.PALETTE["text"]
+        self.MUTED = self.PALETTE["muted"]
+        self.PINK = self.PALETTE["accent"]
+        self.FOOTER = self.PALETTE["footer"]
+        self.BORDER = self.PALETTE["border"]
+        self.SUCCESS_BG = self.PALETTE["success_bg"]
+        self.SUCCESS_TEXT = self.PALETTE["success_text"]
+        self.WARN_BG = self.PALETTE["warn_bg"]
+        self.WARN_TEXT = self.PALETTE["warn_text"]
+        self.DANGER_BG = self.PALETTE["danger_bg"]
+        self.DANGER_TEXT = self.PALETTE["danger_text"]
 
     def __init__(self, root, background_mode=False):
         self.root = root
         self.background_mode = bool(background_mode)
         self._force_exit = False
         self.settings = load_settings()
+        self.active_user_profile = PROFILE_STORE.active_profile()
+        self.ui_theme_mode = PROFILE_STORE.ui_theme()
+        self._load_application_palette()
         if self.background_mode:
             # The EXE is tray-first even if an older settings file disabled it.
             # The main window remains accessible from the tray menu.
@@ -3699,7 +3736,7 @@ class RaphaelApp:
         try:
             client_id = load_public_client_id(BASE / "config" / "twitch_public_client.json")
             auth = TwitchAuth(client_id, HTTPSJSONClient(),
-                              CredentialStore(DATA_DIR / "twitch_oauth.dpapi"))
+                              CredentialStore(PROFILE_STORE.active_credentials_path()))
             def service_factory(publish, status, settings_provider):
                 # The reward-aware service is mandatory: the ungated base
                 # EventSub class must never publish unverified redemptions.
@@ -3738,50 +3775,42 @@ class RaphaelApp:
             st.theme_use("clam")
         except Exception:
             pass
+        control = self.PANEL
         st.configure("TFrame", background=self.BG)
         st.configure("Panel.TFrame", background=self.PANEL)
-        st.configure("Card.TFrame", background="#171D26")
+        st.configure("Card.TFrame", background=self.CARD)
         st.configure("TLabel", background=self.BG, foreground=self.WHITE, font=("Segoe UI", 10))
         st.configure("Panel.TLabel", background=self.PANEL, foreground=self.WHITE, font=("Segoe UI", 10))
-        st.configure("Card.TLabel", background="#171D26", foreground=self.WHITE, font=("Segoe UI", 10))
+        st.configure("Card.TLabel", background=self.CARD, foreground=self.WHITE, font=("Segoe UI", 10))
         st.configure("Muted.TLabel", background=self.PANEL, foreground=self.MUTED, font=("Segoe UI", 9))
-        st.configure("CardMuted.TLabel", background="#171D26", foreground=self.MUTED, font=("Segoe UI", 9))
+        st.configure("CardMuted.TLabel", background=self.CARD, foreground=self.MUTED, font=("Segoe UI", 9))
         st.configure("Title.TLabel", background=self.BG, foreground=self.CYAN, font=("Segoe UI Semibold", 24))
         st.configure("Subtitle.TLabel", background=self.BG, foreground=self.MUTED, font=("Segoe UI", 9))
         st.configure("PageTitle.TLabel", background=self.PANEL, foreground=self.WHITE, font=("Segoe UI Semibold", 16))
-        st.configure("SectionTitle.TLabel", background="#171D26", foreground=self.CYAN, font=("Segoe UI Semibold", 11))
+        st.configure("SectionTitle.TLabel", background=self.CARD, foreground=self.CYAN, font=("Segoe UI Semibold", 11))
         st.configure("Status.TLabel", background=self.BG, foreground=self.PINK, font=("Segoe UI Semibold", 10))
         st.configure("TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), relief="flat")
-        st.configure("Primary.TButton", font=("Segoe UI Semibold", 9), padding=(12, 8), foreground="#241306", background=self.CYAN)
-        st.map("Primary.TButton", background=[("active", "#FFD08A"), ("pressed", "#E9952D")])
-        st.configure("Accent.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground="#241306", background="#FFC36A")
-        st.map("Accent.TButton", background=[("active", "#FFD99A"), ("pressed", "#F39A32")])
-        st.configure("Secondary.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.WHITE, background="#242B35")
-        st.map("Secondary.TButton", background=[("active", "#333D49"), ("pressed", "#1B2129")])
-        st.configure("Ghost.TButton", font=("Segoe UI Semibold", 9), padding=(9, 6), foreground=self.MUTED, background="#171D26")
-        st.map("Ghost.TButton", background=[("active", "#242B35")], foreground=[("active", self.WHITE)])
-        st.configure("Danger.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground="#FFF2E8", background="#7A321F")
-        st.map("Danger.TButton", background=[("active", "#9B422B"), ("pressed", "#5D2418")])
-        st.configure("TMenubutton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.WHITE, background="#242B35", arrowcolor=self.CYAN, relief="flat")
-        st.map("TMenubutton", background=[("active", "#333D49"), ("pressed", "#1B2129")], foreground=[("active", self.WHITE)])
-        st.configure("Vertical.TScrollbar", background="#303843", troughcolor="#10161E", bordercolor="#10161E", arrowcolor=self.CYAN, relief="flat")
-        st.configure("Horizontal.TScrollbar", background="#303843", troughcolor="#10161E", bordercolor="#10161E", arrowcolor=self.CYAN, relief="flat")
-        st.map("Vertical.TScrollbar", background=[("active", "#46515E")])
-        st.map("Horizontal.TScrollbar", background=[("active", "#46515E")])
+        st.configure("Primary.TButton", font=("Segoe UI Semibold", 9), padding=(12, 8), foreground=self.PALETTE["accent_text"], background=self.CYAN)
+        st.configure("Accent.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.PALETTE["accent_text"], background=self.CYAN)
+        st.configure("Secondary.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.WHITE, background=control)
+        st.configure("Ghost.TButton", font=("Segoe UI Semibold", 9), padding=(9, 6), foreground=self.MUTED, background=self.CARD)
+        st.configure("Danger.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.DANGER_TEXT, background=self.DANGER_BG)
+        st.configure("TMenubutton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.WHITE, background=control, arrowcolor=self.CYAN, relief="flat")
+        st.configure("Vertical.TScrollbar", background=control, troughcolor=self.PANEL, bordercolor=self.PANEL, arrowcolor=self.CYAN, relief="flat")
+        st.configure("Horizontal.TScrollbar", background=control, troughcolor=self.PANEL, bordercolor=self.PANEL, arrowcolor=self.CYAN, relief="flat")
         st.configure("TNotebook", background=self.BG, borderwidth=0, tabmargins=(0, 0, 0, 0))
-        st.configure("TNotebook.Tab", background="#141A23", foreground=self.MUTED, padding=(13, 8), font=("Segoe UI Semibold", 9), borderwidth=0)
-        st.map("TNotebook.Tab", background=[("selected", self.PANEL), ("active", "#2A211A")], foreground=[("selected", self.CYAN), ("active", self.WHITE)])
-        st.configure("TCheckbutton", background="#171D26", foreground=self.WHITE, font=("Segoe UI", 9))
-        st.map("TCheckbutton", background=[("active", "#171D26")], foreground=[("active", self.WHITE)])
-        st.configure("Card.TLabelframe", background="#171D26", bordercolor="#5B371E", lightcolor="#5B371E", darkcolor="#5B371E", relief="solid", borderwidth=1)
-        st.configure("Card.TLabelframe.Label", background="#171D26", foreground=self.CYAN, font=("Segoe UI Semibold", 10))
-        st.configure("TEntry", fieldbackground="#11161E", foreground=self.WHITE, insertcolor=self.WHITE, bordercolor="#6B4527", padding=6)
-        st.configure("TCombobox", fieldbackground="#11161E", foreground=self.WHITE, background="#171D26", arrowcolor=self.CYAN, padding=5)
-        st.map("TCombobox", fieldbackground=[("readonly", "#11161E")], foreground=[("readonly", self.WHITE)])
-        st.configure("Treeview", background="#10161E", fieldbackground="#10161E", foreground="#FFF0DC", rowheight=29, borderwidth=0, font=("Segoe UI", 9))
-        st.configure("Treeview.Heading", background="#2A211A", foreground=self.CYAN, relief="flat", font=("Segoe UI Semibold", 9), padding=(6, 7))
-        st.map("Treeview", background=[("selected", "#5A351B")], foreground=[("selected", self.WHITE)])
-        st.map("Treeview.Heading", background=[("active", "#3B291D")])
+        st.configure("TNotebook.Tab", background=control, foreground=self.MUTED, padding=(13, 8), font=("Segoe UI Semibold", 9), borderwidth=0)
+        st.map("TNotebook.Tab", background=[("selected", self.PANEL), ("active", self.CARD)], foreground=[("selected", self.CYAN), ("active", self.WHITE)])
+        st.configure("TCheckbutton", background=self.CARD, foreground=self.WHITE, font=("Segoe UI", 9))
+        st.map("TCheckbutton", background=[("active", self.CARD)], foreground=[("active", self.WHITE)])
+        st.configure("Card.TLabelframe", background=self.CARD, bordercolor=self.BORDER, lightcolor=self.BORDER, darkcolor=self.BORDER, relief="solid", borderwidth=1)
+        st.configure("Card.TLabelframe.Label", background=self.CARD, foreground=self.CYAN, font=("Segoe UI Semibold", 10))
+        st.configure("TEntry", fieldbackground=self.CARD, foreground=self.WHITE, insertcolor=self.WHITE, bordercolor=self.BORDER, padding=6)
+        st.configure("TCombobox", fieldbackground=self.CARD, foreground=self.WHITE, background=self.PANEL, arrowcolor=self.CYAN, padding=5)
+        st.map("TCombobox", fieldbackground=[("readonly", self.CARD)], foreground=[("readonly", self.WHITE)])
+        st.configure("Treeview", background=self.CARD, fieldbackground=self.CARD, foreground=self.WHITE, rowheight=29, borderwidth=0, font=("Segoe UI", 9))
+        st.configure("Treeview.Heading", background=self.PANEL, foreground=self.CYAN, relief="flat", font=("Segoe UI Semibold", 9), padding=(6, 7))
+        st.map("Treeview", background=[("selected", self.PANEL)], foreground=[("selected", self.WHITE)])
 
     def _page_header(self, parent, title, description=""):
         head = ttk.Frame(parent, style="Panel.TFrame")
@@ -3879,8 +3908,9 @@ class RaphaelApp:
         header.pack(fill="x")
         title_col = tk.Frame(header, bg=self.BG)
         title_col.pack(side="left", fill="y")
-        ttk.Label(title_col, text="RAPHAEL", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(title_col, text=f"DETERMINISTIC STREAM SYSTEM  •  v{VERSION}", style="Subtitle.TLabel").pack(anchor="w", pady=(0, 1))
+        self.profile_title_var = tk.StringVar(value=self.active_user_profile["name"].upper())
+        ttk.Label(title_col, textvariable=self.profile_title_var, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(title_col, text=f"RAPHAEL ALERT  •  v{VERSION}", style="Subtitle.TLabel").pack(anchor="w", pady=(0, 1))
 
         live_col = tk.Frame(header, bg=self.BG)
         live_col.pack(side="right")
@@ -3893,13 +3923,21 @@ class RaphaelApp:
         self.status_pill = tk.Label(live_col, textvariable=self.status_var, bg="#301A12", fg="#FF9A3D", font=("Segoe UI Semibold", 9), padx=10, pady=5)
         self.status_pill.pack(side="left")
 
-        toolbar = tk.Frame(self.root, bg="#11161E", padx=18, pady=9)
+        toolbar = tk.Frame(self.root, bg=self.PANEL, padx=18, pady=9)
         toolbar.pack(fill="x", padx=0, pady=(0, 10))
         ttk.Button(toolbar, text="Prepare Stream", style="Primary.TButton", command=self.prepare_stream).pack(side="left")
         ttk.Button(toolbar, text="Reconnect TikFinity", style="Secondary.TButton", command=self.connect).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="TEST ALL", style="Secondary.TButton", command=self.test_all).pack(side="left", padx=(8, 0))
         ttk.Label(toolbar, text="Detailed tests: Advanced → Diagnostics", style="Muted.TLabel").pack(side="left", padx=(12, 0))
         ttk.Button(toolbar, text="Save", style="Accent.TButton", command=self.save_config).pack(side="right")
+        self.user_profile_var = tk.StringVar(value=self.active_user_profile["name"])
+        self.profile_boxes = []
+        quick_profile = ttk.Combobox(toolbar, textvariable=self.user_profile_var, state="readonly", width=20)
+        quick_profile["values"] = tuple(self._profile_names())
+        quick_profile.pack(side="right", padx=(8, 6))
+        self.profile_boxes.append(quick_profile)
+        ttk.Button(toolbar, text="Switch Profile", style="Secondary.TButton", command=self.switch_user_profile).pack(side="right", padx=(8, 0))
+        ttk.Label(toolbar, text="User profile", style="Muted.TLabel").pack(side="right", padx=(12, 0))
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill="both", expand=True, padx=16, pady=(0, 8))
@@ -3936,11 +3974,11 @@ class RaphaelApp:
             ttk.Label(self.tabs["twitch"], text="Twitch is unavailable. TikTok alerts remain active.",
                       style="Muted.TLabel").pack(anchor="w")
 
-        footer = tk.Frame(self.root, bg="#080B10", padx=18, pady=6)
+        footer = tk.Frame(self.root, bg=self.FOOTER, padx=18, pady=6)
         footer.pack(fill="x")
-        self.footer_var = tk.StringVar(value=f"Profile: {self.settings.get('stream_profile', 'Normal')}  •  Ctrl+S Save  •  F5 Refresh")
-        tk.Label(footer, textvariable=self.footer_var, bg="#080B10", fg=self.MUTED, font=("Segoe UI", 8)).pack(side="left")
-        tk.Label(footer, text="Stream-only • local deterministic alerts • no chat commands", bg="#080B10", fg="#8D745E", font=("Segoe UI", 8)).pack(side="right")
+        self.footer_var = tk.StringVar(value=f"User profile: {self.active_user_profile['name']}  •  Stream preset: {self.settings.get('stream_profile', 'Normal')}  •  Ctrl+S Save")
+        tk.Label(footer, textvariable=self.footer_var, bg=self.FOOTER, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(footer, text="Stream-only • local deterministic alerts • no chat commands", bg=self.FOOTER, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="right")
 
         self.root.bind("<Control-s>", lambda _e: self.save_config())
         self.root.bind("<Control-S>", lambda _e: self.save_config())
@@ -4079,9 +4117,33 @@ class RaphaelApp:
         cfg = self._make_scrollable(parent)
         self.entries = {}
 
+        account = self._card(cfg, "USER PROFILE")
+        ttk.Label(account, text="Active profile", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
+        profile_select = ttk.Combobox(account, textvariable=self.user_profile_var, state="readonly", width=32)
+        profile_select["values"] = tuple(self._profile_names())
+        profile_select.grid(row=0, column=1, sticky="ew", pady=5)
+        self.profile_boxes.append(profile_select)
+        profile_actions = ttk.Frame(account, style="Card.TFrame")
+        profile_actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(7, 2))
+        ttk.Button(profile_actions, text="Switch Profile", command=self.switch_user_profile).pack(side="left")
+        ttk.Button(profile_actions, text="New Profile", command=self.new_user_profile).pack(side="left", padx=(7, 0))
+        ttk.Button(profile_actions, text="Duplicate", command=self.duplicate_user_profile).pack(side="left", padx=(7, 0))
+        ttk.Button(profile_actions, text="Rename", command=self.rename_user_profile).pack(side="left", padx=(7, 0))
+        ttk.Button(profile_actions, text="Delete", style="Danger.TButton", command=self.delete_user_profile).pack(side="left", padx=(7, 0))
+        ttk.Label(account, text="Switching profiles takes effect after restart. Duplicates copy settings but not Twitch sign-in.", style="CardMuted.TLabel", wraplength=800).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        account.columnconfigure(1, weight=1)
+
+        appearance = self._card(cfg, "APPEARANCE")
+        ttk.Label(appearance, text="Application theme", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
+        self.application_theme_var = tk.StringVar(value=self.ui_theme_mode.title())
+        self.application_theme_box = ttk.Combobox(appearance, textvariable=self.application_theme_var, values=("Light", "Dark", "System", "Raphael"), state="readonly", width=22)
+        self.application_theme_box.grid(row=0, column=1, sticky="w", pady=5)
+        ttk.Button(appearance, text="Apply Theme", command=self.set_application_theme).grid(row=0, column=2, sticky="w", padx=(8, 0), pady=5)
+        ttk.Label(appearance, text="Light is the default for new installs. System follows Windows light/dark mode on launch. Existing users keep the Raphael look until they change it.", style="CardMuted.TLabel", wraplength=800).grid(row=1, column=0, columnspan=3, sticky="w", pady=(5, 0))
+
         # Primary stream mode controls.
         stream = self._card(cfg, "STREAM MODE")
-        ttk.Label(stream, text="Profile", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
+        ttk.Label(stream, text="Stream preset", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
         profile_row = ttk.Frame(stream, style="Card.TFrame")
         profile_row.grid(row=0, column=1, sticky="ew", pady=5)
         self.profile_var = tk.StringVar(value=str(self.settings.get("stream_profile", "Normal")))
@@ -4089,8 +4151,8 @@ class RaphaelApp:
         ttk.Button(profile_row, text="Apply", command=self.apply_profile).pack(side="left", padx=(8, 0))
         self.auto_profile_var = tk.BooleanVar(value=bool(self.settings.get("auto_stream_profile_enabled", True)))
         self.startup_prepare_var = tk.BooleanVar(value=bool(self.settings.get("startup_auto_prepare", True)))
-        ttk.Checkbutton(stream, text="Choose profile automatically from live viewer count", variable=self.auto_profile_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 2))
-        ttk.Checkbutton(stream, text="Prepare stream automatically when Raphael starts", variable=self.startup_prepare_var).grid(row=2, column=0, columnspan=2, sticky="w", pady=(3, 2))
+        ttk.Checkbutton(stream, text="Choose stream preset automatically from live viewer count", variable=self.auto_profile_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 2))
+        ttk.Checkbutton(stream, text="Prepare stream automatically when the app starts", variable=self.startup_prepare_var).grid(row=2, column=0, columnspan=2, sticky="w", pady=(3, 2))
         ttk.Label(stream, text="Recommended: starts health checks and keeps the TikFinity bridge ready/retrying until TikFinity is available. No speech or test events are generated.", style="CardMuted.TLabel", wraplength=760).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 4))
         stream.columnconfigure(1, weight=1)
 
@@ -4108,7 +4170,7 @@ class RaphaelApp:
         self.moderator_join_var = tk.BooleanVar(value=bool(self.settings.get("announce_moderator_joins", False)))
 
         permissions = self._card(cfg, "ALLOWED ACTIONS")
-        ttk.Label(permissions, text="Raphael does nothing unless the action is explicitly enabled here.", style="CardMuted.TLabel", wraplength=820).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ttk.Label(permissions, text="Alerts do nothing unless the action is explicitly enabled here.", style="CardMuted.TLabel", wraplength=820).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
         permission_items = [
             ("Announce new followers", self.follow_allowed_var),
             ("Acknowledge gifts", self.gift_allowed_var),
@@ -4159,7 +4221,7 @@ class RaphaelApp:
         personality_box.grid(row=4, column=1, sticky="w", pady=(10, 4))
         ttk.Label(
             behavior,
-            text="Precise is minimal; Balanced is welcoming and concise; Characterful adds restrained Raphael-style observations without free-form generation.",
+            text="Precise is minimal; Balanced is welcoming and concise; Characterful adds restrained character-style observations without free-form generation.",
             style="CardMuted.TLabel",
             wraplength=760,
         ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 2))
@@ -4175,9 +4237,9 @@ class RaphaelApp:
 
         row = 0
         for label, key in [
-            ("Normal profile from viewers", "auto_profile_normal_viewers"),
-            ("Busy profile from viewers", "auto_profile_busy_viewers"),
-            ("Auto profile stability (seconds)", "auto_profile_stability_seconds"),
+            ("Normal preset from viewers", "auto_profile_normal_viewers"),
+            ("Busy preset from viewers", "auto_profile_busy_viewers"),
+            ("Auto preset stability (seconds)", "auto_profile_stability_seconds"),
             ("TikFinity WebSocket", "tikfinity_ws"),
             ("TikFinity offline retry max (seconds)", "tikfinity_idle_retry_max_seconds"),
             ("Extra blocked username terms (comma separated)", "username_safety_extra_blocked_terms"),
@@ -4197,8 +4259,111 @@ class RaphaelApp:
 
         savebar = ttk.Frame(cfg, style="Panel.TFrame")
         savebar.pack(fill="x", pady=(0, 8))
-        ttk.Label(savebar, text="Settings are stored in Local AppData and carry forward to future Raphael versions.", style="Muted.TLabel").pack(side="left")
+        ttk.Label(savebar, text="Settings are stored per user profile in Local AppData and carry forward to future versions.", style="Muted.TLabel").pack(side="left")
         ttk.Button(savebar, text="Save Configuration", style="Accent.TButton", command=self.save_config).pack(side="right")
+
+    def _profile_names(self):
+        return [row["name"] for row in PROFILE_STORE.list_profiles()]
+
+    def _selected_user_profile(self):
+        selected = self.user_profile_var.get().strip()
+        for row in PROFILE_STORE.list_profiles():
+            if row["name"] == selected:
+                return row
+        return None
+
+    def _refresh_profile_selectors(self, selected_name=None):
+        names = tuple(self._profile_names())
+        for box in getattr(self, "profile_boxes", []):
+            box["values"] = names
+        if selected_name:
+            self.user_profile_var.set(selected_name)
+
+    def _mark_restart_required(self, reason):
+        self.status_var.set("RESTART REQUIRED")
+        self.footer_var.set(f"{reason} saved • restart Raphael to apply")
+        messagebox.showinfo("Restart required", f"{reason} has been saved.\n\nRestart Raphael to apply it safely.")
+
+    def switch_user_profile(self):
+        row = self._selected_user_profile()
+        if row is None:
+            messagebox.showwarning("Profiles", "Choose a valid profile first.")
+            return
+        if row["id"] == self.active_user_profile["id"]:
+            return
+        try:
+            self.save_config()
+            PROFILE_STORE.set_active(row["id"])
+            self._mark_restart_required(f"Profile '{row['name']}'")
+        except ProfileError as exc:
+            messagebox.showerror("Profiles", str(exc))
+
+    def new_user_profile(self):
+        name = simpledialog.askstring("New Profile", "Profile name:", parent=self.root)
+        if name is None:
+            return
+        try:
+            row = PROFILE_STORE.create_profile(name)
+            self._refresh_profile_selectors(row["name"])
+            PROFILE_STORE.set_active(row["id"])
+            self._mark_restart_required(f"Profile '{row['name']}'")
+        except ProfileError as exc:
+            messagebox.showerror("Profiles", str(exc))
+
+    def duplicate_user_profile(self):
+        name = simpledialog.askstring("Duplicate Profile", "Name for the copy:", parent=self.root)
+        if name is None:
+            return
+        try:
+            row = PROFILE_STORE.create_profile(name, copy_from=self.active_user_profile["id"])
+            self._refresh_profile_selectors(row["name"])
+            PROFILE_STORE.set_active(row["id"])
+            self._mark_restart_required(f"Profile '{row['name']}'")
+        except ProfileError as exc:
+            messagebox.showerror("Profiles", str(exc))
+
+    def rename_user_profile(self):
+        target = self._selected_user_profile() or self.active_user_profile
+        name = simpledialog.askstring("Rename Profile", "New profile name:", initialvalue=target["name"], parent=self.root)
+        if name is None:
+            return
+        try:
+            row = PROFILE_STORE.rename_profile(target["id"], name)
+            if row["id"] == self.active_user_profile["id"]:
+                self.active_user_profile = row
+                self.profile_title_var.set(row["name"].upper())
+            self._refresh_profile_selectors(row["name"])
+        except ProfileError as exc:
+            messagebox.showerror("Profiles", str(exc))
+
+    def delete_user_profile(self):
+        target = self._selected_user_profile()
+        if target is None:
+            messagebox.showwarning("Profiles", "Choose a valid profile first.")
+            return
+        if target["id"] == self.active_user_profile["id"]:
+            messagebox.showwarning("Profiles", "Switch to another profile and restart before deleting the active profile.")
+            return
+        if not messagebox.askyesno("Delete Profile", f"Delete profile '{target['name']}'?\n\nIts saved settings and profile-specific Twitch sign-in will be removed."):
+            return
+        try:
+            PROFILE_STORE.delete_profile(target["id"])
+            self._refresh_profile_selectors(self.active_user_profile["name"])
+        except ProfileError as exc:
+            messagebox.showerror("Profiles", str(exc))
+
+    def set_application_theme(self):
+        theme = self.application_theme_var.get().strip().lower()
+        if theme not in UI_THEMES:
+            messagebox.showwarning("Appearance", "Choose Light, Dark, System or Raphael.")
+            return
+        try:
+            if theme == PROFILE_STORE.ui_theme():
+                return
+            PROFILE_STORE.set_ui_theme(theme)
+            self._mark_restart_required(f"Appearance '{self.application_theme_var.get().strip()}'")
+        except ProfileError as exc:
+            messagebox.showerror("Appearance", str(exc))
 
     def preview_alert_wording(self):
         """Show deterministic alert samples using the controls currently visible in Settings."""
