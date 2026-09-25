@@ -75,6 +75,21 @@ class PersonaTests(unittest.TestCase):
             compose_twitch_persona("hyperactive_robot", "raid", "Nova", count=12, expression="Balanced"),
         )
 
+    def test_twitch_alerts_respect_expression_level(self):
+        precise = compose_twitch_persona(
+            "hyperactive_robot", "raid", "Nova", count=12, expression="Precise"
+        )
+        balanced = compose_twitch_persona(
+            "hyperactive_robot", "raid", "Nova", count=12, expression="Balanced"
+        )
+        characterful = compose_twitch_persona(
+            "hyperactive_robot", "raid", "Nova", count=12, expression="Characterful"
+        )
+        self.assertEqual(precise, "Raid detected: Nova with 12 viewers.")
+        self.assertIn("Incoming raid!", balanced)
+        self.assertGreater(len(characterful), len(balanced))
+        self.assertEqual(len({precise, balanced, characterful}), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
