@@ -21,7 +21,7 @@ from collections import deque
 from urllib.parse import urlparse
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog, simpledialog
+from tkinter import ttk, messagebox, filedialog
 from queue_freshness import stamp_job, stale_job
 from twitch_events import TwitchAlert, compose_twitch
 from twitch_queue_policy import twitch_event_enabled, twitch_queue_priority
@@ -33,7 +33,7 @@ from twitch_ui import TwitchTab
 from visual_themes import (
     GreatSageRenderer, normalize_visual_theme, visual_theme_label, VISUAL_THEMES,
 )
-from profiles import ProfileStore, ProfileError
+from single_user_state import SingleUserState, AppStateError
 from personas import (
     normalize_persona, persona_label, persona_choices, persona_id_from_label,
     voice_preferences, pace_offset,
@@ -89,7 +89,7 @@ DATA_DIR = _resolve_persistent_data_dir()
 CONFIG_PATH = DATA_DIR / "settings.json"
 CONFIG_BACKUP_PATH = DATA_DIR / "settings.backup.json"
 PERSISTENCE_MIGRATION = []
-PROFILE_STORE = None
+APP_STATE = None
 
 # Ensure the persistent directory exists before settings/logging work begins.
 # The Windows launcher/installer also creates this folder as a second safeguard.
@@ -409,19 +409,15 @@ def _migrate_persistent_file(target: Path, seed: Path, filename: str):
 
 
 def load_settings():
-    global CONFIG_PATH, CONFIG_BACKUP_PATH, PROFILE_STORE
+    global APP_STATE
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    state_was_present = (DATA_DIR / "app_state.json").is_file()
-    if PROFILE_STORE is None:
-        PROFILE_STORE = ProfileStore(DATA_DIR, DEFAULTS)
-    PROFILE_STORE.initialize()
-    CONFIG_PATH = PROFILE_STORE.active_settings_path()
-    CONFIG_BACKUP_PATH = PROFILE_STORE.active_backup_path()
-    if not state_was_present:
-        active = PROFILE_STORE.active_profile()
-        PERSISTENCE_MIGRATION.append(
-            f"v4.50 user profile initialized: {active['name']} | legacy files preserved"
-        )
+    if APP_STATE is None:
+        APP_STATE = SingleUserState(DATA_DIR)
+    APP_STATE.initialize()
+    for migration in APP_STATE.migration_messages:
+        if migration not in PERSISTENCE_MIGRATION:
+            PERSISTENCE_MIGRATION.append(migration)
+
     _migrate_persistent_file(CONFIG_PATH, SEED_CONFIG_PATH, "settings.json")
     data = dict(DEFAULTS)
     loaded = None
@@ -440,8 +436,7 @@ def load_settings():
             loaded = None
     if isinstance(loaded, dict):
         # Carry forward only settings the stream runtime still owns. This also
-        # removes retired Discord, chat-command, model/prompt, and removed subsystem settings
-        # from existing LocalAppData settings on first launch of the current stream-core build.
+        # removes retired Discord, chat-command, model/prompt, and removed subsystem settings.
         for key in DEFAULTS:
             if key in loaded:
                 data[key] = loaded[key]
@@ -480,16 +475,14 @@ def load_settings():
         if migrated:
             PERSISTENCE_MIGRATION.append("v4.45 refined stock tuning: " + ", ".join(migrated))
         if "assistant_persona" not in loaded:
-            # Existing migrated installs keep Raphael's historical spoken identity.
-            active_profile = PROFILE_STORE.active_profile()
-            data["assistant_persona"] = "raphael" if active_profile.get("id") == "raphael" else "default"
+            # Pre-persona Raphael installs retain the established Raphael voice/style.
+            data["assistant_persona"] = "raphael"
         if "username_safety_filter_enabled" not in loaded:
             data["username_safety_filter_enabled"] = True
         if "username_safety_extra_blocked_terms" not in loaded:
             data["username_safety_extra_blocked_terms"] = ""
     save_settings(data, make_backup=False)
     return data
-
 
 def save_settings(settings, make_backup=True):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -3702,9 +3695,9 @@ class RaphaelApp:
         self.background_mode = bool(background_mode)
         self._force_exit = False
         self.settings = load_settings()
-        self.active_user_profile = PROFILE_STORE.active_profile()
-        self.ui_theme_mode = PROFILE_STORE.ui_theme()
+        self.ui_theme_mode = APP_STATE.ui_theme()
         self._load_application_palette()
+        self.persona_var = tk.StringVar(value=persona_label(self.settings))
         if self.background_mode:
             # The EXE is tray-first even if an older settings file disabled it.
             # The main window remains accessible from the tray menu.
@@ -3806,7 +3799,7 @@ class RaphaelApp:
         try:
             client_id = load_public_client_id(BASE / "config" / "twitch_public_client.json")
             auth = TwitchAuth(client_id, HTTPSJSONClient(),
-                              CredentialStore(PROFILE_STORE.active_credentials_path()))
+                              CredentialStore(DATA_DIR / "twitch_oauth.dpapi"))
             def service_factory(publish, status, settings_provider):
                 # The reward-aware service is mandatory: the ungated base
                 # EventSub class must never publish unverified redemptions.
@@ -3937,7 +3930,7 @@ class RaphaelApp:
                 x2, y2 = cx + math.cos(angle) * r2, cy + math.sin(angle) * r2
                 canvas.create_line(x1, y1, x2, y2, fill=accent, width=2)
             canvas.create_oval(cx-22, cy-22, cx+22, cy+22, fill=self.PANEL, outline=inner, width=2)
-            canvas.create_text(cx, cy-1, text=(self.active_user_profile.get("name", "R")[:1] or "R").upper(), fill=self.WHITE, font=("Segoe UI Semibold", 22))
+            canvas.create_text(cx, cy-1, text=(persona_label(self.settings)[:1] or "R").upper(), fill=self.WHITE, font=("Segoe UI Semibold", 22))
             canvas.create_text(cx, cy+radius+28, text=state, fill=self.MUTED, font=("Segoe UI Semibold", 8))
         except Exception:
             pass
@@ -3978,8 +3971,8 @@ class RaphaelApp:
         header.pack(fill="x")
         title_col = tk.Frame(header, bg=self.BG)
         title_col.pack(side="left", fill="y")
-        self.profile_title_var = tk.StringVar(value=self.active_user_profile["name"].upper())
-        ttk.Label(title_col, textvariable=self.profile_title_var, style="Title.TLabel").pack(anchor="w")
+        self.persona_title_var = tk.StringVar(value=persona_label(self.settings).upper())
+        ttk.Label(title_col, textvariable=self.persona_title_var, style="Title.TLabel").pack(anchor="w")
         ttk.Label(title_col, text=f"RAPHAEL ALERT  •  v{VERSION}", style="Subtitle.TLabel").pack(anchor="w", pady=(0, 1))
 
         live_col = tk.Frame(header, bg=self.BG)
@@ -4001,14 +3994,13 @@ class RaphaelApp:
         ttk.Button(toolbar, text="TEST ALL", style="Secondary.TButton", command=self.test_all).pack(side="left", padx=(8, 0))
         ttk.Label(toolbar, text="Detailed tests: Advanced → Diagnostics", style="Muted.TLabel").pack(side="left", padx=(12, 0))
         ttk.Button(toolbar, text="Save", style="Accent.TButton", command=self.save_config).pack(side="right")
-        self.user_profile_var = tk.StringVar(value=self.active_user_profile["name"])
-        self.profile_boxes = []
-        quick_profile = ttk.Combobox(toolbar, textvariable=self.user_profile_var, state="readonly", width=20)
-        quick_profile["values"] = tuple(self._profile_names())
-        quick_profile.pack(side="right", padx=(8, 6))
-        self.profile_boxes.append(quick_profile)
-        ttk.Button(toolbar, text="Switch Profile", style="Secondary.TButton", command=self.switch_user_profile).pack(side="right", padx=(8, 0))
-        ttk.Label(toolbar, text="User profile", style="Muted.TLabel").pack(side="right", padx=(12, 0))
+        quick_persona = ttk.Combobox(
+            toolbar, textvariable=self.persona_var, values=persona_choices(),
+            state="readonly", width=20,
+        )
+        quick_persona.pack(side="right", padx=(8, 6))
+        ttk.Button(toolbar, text="Apply Persona", style="Secondary.TButton", command=self.apply_persona).pack(side="right", padx=(8, 0))
+        ttk.Label(toolbar, text="Assistant persona", style="Muted.TLabel").pack(side="right", padx=(12, 0))
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill="both", expand=True, padx=16, pady=(0, 8))
@@ -4047,7 +4039,7 @@ class RaphaelApp:
 
         footer = tk.Frame(self.root, bg=self.FOOTER, padx=18, pady=6)
         footer.pack(fill="x")
-        self.footer_var = tk.StringVar(value=f"User profile: {self.active_user_profile['name']}  •  Stream preset: {self.settings.get('stream_profile', 'Normal')}  •  Ctrl+S Save")
+        self.footer_var = tk.StringVar(value=f"Persona: {persona_label(self.settings)}  •  Stream preset: {self.settings.get('stream_profile', 'Normal')}  •  Ctrl+S Save")
         tk.Label(footer, textvariable=self.footer_var, bg=self.FOOTER, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="left")
         tk.Label(footer, text="Stream-only • local deterministic alerts • no chat commands", bg=self.FOOTER, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="right")
 
@@ -4193,25 +4185,8 @@ class RaphaelApp:
         cfg = self._make_scrollable(parent)
         self.entries = {}
 
-        account = self._card(cfg, "USER PROFILE")
-        ttk.Label(account, text="Active profile", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        profile_select = ttk.Combobox(account, textvariable=self.user_profile_var, state="readonly", width=32)
-        profile_select["values"] = tuple(self._profile_names())
-        profile_select.grid(row=0, column=1, sticky="ew", pady=5)
-        self.profile_boxes.append(profile_select)
-        profile_actions = ttk.Frame(account, style="Card.TFrame")
-        profile_actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(7, 2))
-        ttk.Button(profile_actions, text="Switch Profile", command=self.switch_user_profile).pack(side="left")
-        ttk.Button(profile_actions, text="New Profile", command=self.new_user_profile).pack(side="left", padx=(7, 0))
-        ttk.Button(profile_actions, text="Duplicate", command=self.duplicate_user_profile).pack(side="left", padx=(7, 0))
-        ttk.Button(profile_actions, text="Rename", command=self.rename_user_profile).pack(side="left", padx=(7, 0))
-        ttk.Button(profile_actions, text="Delete", style="Danger.TButton", command=self.delete_user_profile).pack(side="left", padx=(7, 0))
-        ttk.Label(account, text="Switching profiles takes effect after restart. Duplicates copy settings but not Twitch sign-in.", style="CardMuted.TLabel", wraplength=800).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        account.columnconfigure(1, weight=1)
-
         persona_card = self._card(cfg, "ASSISTANT PERSONA")
         ttk.Label(persona_card, text="Spoken persona", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        self.persona_var = tk.StringVar(value=persona_label(self.settings))
         self.persona_box = ttk.Combobox(
             persona_card,
             textvariable=self.persona_var,
@@ -4358,98 +4333,21 @@ class RaphaelApp:
 
         savebar = ttk.Frame(cfg, style="Panel.TFrame")
         savebar.pack(fill="x", pady=(0, 8))
-        ttk.Label(savebar, text="Settings are stored per user profile in Local AppData and carry forward to future versions.", style="Muted.TLabel").pack(side="left")
+        ttk.Label(savebar, text="Settings are stored locally for this Windows user and carry forward to future versions.", style="Muted.TLabel").pack(side="left")
         ttk.Button(savebar, text="Save Configuration", style="Accent.TButton", command=self.save_config).pack(side="right")
 
-    def _profile_names(self):
-        return [row["name"] for row in PROFILE_STORE.list_profiles()]
-
-    def _selected_user_profile(self):
-        selected = self.user_profile_var.get().strip()
-        for row in PROFILE_STORE.list_profiles():
-            if row["name"] == selected:
-                return row
-        return None
-
-    def _refresh_profile_selectors(self, selected_name=None):
-        names = tuple(self._profile_names())
-        for box in getattr(self, "profile_boxes", []):
-            box["values"] = names
-        if selected_name:
-            self.user_profile_var.set(selected_name)
-
-    def _mark_restart_required(self, reason):
-        self.status_var.set("RESTART REQUIRED")
-        self.footer_var.set(f"{reason} saved • restart Raphael to apply")
-        messagebox.showinfo("Restart required", f"{reason} has been saved.\n\nRestart Raphael to apply it safely.")
-
-    def switch_user_profile(self):
-        row = self._selected_user_profile()
-        if row is None:
-            messagebox.showwarning("Profiles", "Choose a valid profile first.")
-            return
-        if row["id"] == self.active_user_profile["id"]:
-            return
-        try:
-            self.save_config()
-            PROFILE_STORE.set_active(row["id"])
-            self._mark_restart_required(f"Profile '{row['name']}'")
-        except ProfileError as exc:
-            messagebox.showerror("Profiles", str(exc))
-
-    def new_user_profile(self):
-        name = simpledialog.askstring("New Profile", "Profile name:", parent=self.root)
-        if name is None:
-            return
-        try:
-            row = PROFILE_STORE.create_profile(name)
-            self._refresh_profile_selectors(row["name"])
-            PROFILE_STORE.set_active(row["id"])
-            self._mark_restart_required(f"Profile '{row['name']}'")
-        except ProfileError as exc:
-            messagebox.showerror("Profiles", str(exc))
-
-    def duplicate_user_profile(self):
-        name = simpledialog.askstring("Duplicate Profile", "Name for the copy:", parent=self.root)
-        if name is None:
-            return
-        try:
-            row = PROFILE_STORE.create_profile(name, copy_from=self.active_user_profile["id"])
-            self._refresh_profile_selectors(row["name"])
-            PROFILE_STORE.set_active(row["id"])
-            self._mark_restart_required(f"Profile '{row['name']}'")
-        except ProfileError as exc:
-            messagebox.showerror("Profiles", str(exc))
-
-    def rename_user_profile(self):
-        target = self._selected_user_profile() or self.active_user_profile
-        name = simpledialog.askstring("Rename Profile", "New profile name:", initialvalue=target["name"], parent=self.root)
-        if name is None:
-            return
-        try:
-            row = PROFILE_STORE.rename_profile(target["id"], name)
-            if row["id"] == self.active_user_profile["id"]:
-                self.active_user_profile = row
-                self.profile_title_var.set(row["name"].upper())
-            self._refresh_profile_selectors(row["name"])
-        except ProfileError as exc:
-            messagebox.showerror("Profiles", str(exc))
-
-    def delete_user_profile(self):
-        target = self._selected_user_profile()
-        if target is None:
-            messagebox.showwarning("Profiles", "Choose a valid profile first.")
-            return
-        if target["id"] == self.active_user_profile["id"]:
-            messagebox.showwarning("Profiles", "Switch to another profile and restart before deleting the active profile.")
-            return
-        if not messagebox.askyesno("Delete Profile", f"Delete profile '{target['name']}'?\n\nIts saved settings and profile-specific Twitch sign-in will be removed."):
-            return
-        try:
-            PROFILE_STORE.delete_profile(target["id"])
-            self._refresh_profile_selectors(self.active_user_profile["name"])
-        except ProfileError as exc:
-            messagebox.showerror("Profiles", str(exc))
+    def apply_persona(self):
+        """Apply the selected assistant persona immediately and persist it."""
+        before = normalize_persona(self.settings)
+        self.save_config()
+        after = normalize_persona(self.settings)
+        self.persona_title_var.set(persona_label(self.settings).upper())
+        self.footer_var.set(
+            f"Persona: {persona_label(self.settings)}  •  Stream preset: "
+            f"{self.settings.get('stream_profile', 'Normal')}  •  Ctrl+S Save"
+        )
+        if before != after:
+            self.log.info(f"Assistant persona switched | from={persona_label(before)!r} | to={persona_label(after)!r}")
 
     def set_application_theme(self):
         theme = self.application_theme_var.get().strip().lower()
@@ -4457,11 +4355,11 @@ class RaphaelApp:
             messagebox.showwarning("Appearance", "Choose Light, Dark, System or Raphael.")
             return
         try:
-            if theme == PROFILE_STORE.ui_theme():
+            if theme == APP_STATE.ui_theme():
                 return
-            PROFILE_STORE.set_ui_theme(theme)
+            APP_STATE.set_ui_theme(theme)
             self._mark_restart_required(f"Appearance '{self.application_theme_var.get().strip()}'")
-        except ProfileError as exc:
+        except AppStateError as exc:
             messagebox.showerror("Appearance", str(exc))
 
     def preview_alert_wording(self):
@@ -5202,6 +5100,11 @@ class RaphaelApp:
             updated = {k: updated.get(k, DEFAULTS[k]) for k in DEFAULTS}
             save_settings(updated)
             self.settings = updated
+            self.persona_title_var.set(persona_label(updated).upper())
+            self.footer_var.set(
+                f"Persona: {persona_label(updated)}  •  Stream preset: "
+                f"{updated.get('stream_profile', 'Normal')}  •  Ctrl+S Save"
+            )
             self.pipeline.update(updated); self.tikfinity.update(updated); self.overlay.apply_settings(updated); self.ai.update(updated)
             if not self._force_exit:
                 if updated.get("tray_enabled", True): self.tray.start()
