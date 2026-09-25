@@ -12,7 +12,10 @@ a=Analysis(
     # Only runtime data belongs here. Application modules are bundled by
     # PyInstaller; adding .py files as data would expose plaintext source.
     datas=[(str(app_root/'assets'),'assets'),(str(app_root/'config'),'config')],
-    hiddenimports=['pythoncom','pywintypes','win32com.client','sounddevice','pystray._win32','PIL._tkinter_finder'],
+    hiddenimports=[
+        'pythoncom','pywintypes','win32com.client','sounddevice','pystray._win32','PIL._tkinter_finder',
+        'winrt.windows.media.speechsynthesis','winrt.windows.storage.streams',
+    ],
     hookspath=[], hooksconfig={}, runtime_hooks=[], excludes=['pytest','IPython'],
     noarchive=False,
 )
