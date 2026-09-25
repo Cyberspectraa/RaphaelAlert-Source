@@ -882,11 +882,11 @@ class AppLog:
 
 
 class RaphaelOverlay:
-    """Transparent desktop overlay driven by Raphael's real TTS waveform.
+    """Transparent capture overlay driven by the active persona and real TTS waveform.
 
     Idle: invisible.
-    Processing: optional subtle cyan manifestation.
-    Speaking: rotating outer rune ring + stable inner geometry + voice-reactive core.
+    Processing: optional persona-specific preparation state.
+    Speaking: persona-specific voice-reactive manifestation.
     """
     TRANSPARENT = "#010203"
 
@@ -899,9 +899,10 @@ class RaphaelOverlay:
         self.display_level = 0.0
         self.angle = 0.0
         self.inner_angle = 0.0
-        self.visual_theme = normalize_visual_theme(settings.get("visual_theme", "raphael"))
-        self.pending_visual_theme = None
-        self.sage_renderer = GreatSageRenderer(settings)
+        self.visual_persona = normalize_persona(settings)
+        self.pending_visual_persona = None
+        self.default_renderer = DefaultVisualRenderer(settings)
+        self.robot_renderer = HyperactiveRobotRenderer(settings)
         self.last_tick = time.perf_counter()
         self._drag_origin = None
         self.position_cb = None
@@ -917,16 +918,14 @@ class RaphaelOverlay:
         self.desktop_hidden = bool(settings.get("overlay_desktop_hidden", False))
         self._visible_geometry = None
         self.last_render_error = ""
-        # v4.21.1 intentionally restores the v4.20 visual as the preferred baseline.
-        # Keep renderer telemetry from v4.21 so diagnostics can still detect blank frames.
-        self.renderer_profile = "great-sage-core-v1" if self.visual_theme == "great_sage" else "classic-seal-v4.20"
+        self.renderer_profile = self._renderer_profile_for(self.visual_persona)
         self.last_frame_items = 0
         self.peak_frame_items = 0
 
-        # Persistent, separately-capturable visual window. It remains mapped even
-        # while Raphael is idle so OBS/TikTok Live Studio do not lose the source.
+        # Persistent, separately-capturable surface. It remains mapped while idle
+        # so OBS/TikTok Live Studio do not lose the Window Capture source.
         self.window = tk.Toplevel(root)
-        self.window.title("Raphael Visuals")
+        self.window.title("Persona Visuals")
         self.window.overrideredirect(True)
         self.window.configure(bg=self.TRANSPARENT)
         try:
@@ -949,32 +948,39 @@ class RaphaelOverlay:
         self.canvas.bind("<B1-Motion>", self._drag_move)
         self.canvas.bind("<ButtonRelease-1>", self._drag_end)
 
-        # v4.11.5: visual management is integrated into the main Raphael GUI.
-        # The only separate window now is the actual capturable Raphael Visuals surface.
-
+        # The only separate window is the capturable Persona Visuals surface.
         self.apply_settings(settings, log_change=False)
         self.last_tick_delay_ms = 33
         self.total_render_ticks = 0
         self.throttled_idle_ticks = 0
         self.root.after(33, self._tick)
 
-    def _activate_visual_theme(self, theme):
-        theme = normalize_visual_theme(theme)
-        previous = getattr(self, "visual_theme", "raphael")
-        self.visual_theme = theme
-        self.pending_visual_theme = None
-        self.renderer_profile = "great-sage-core-v1" if theme == "great_sage" else "classic-seal-v4.20"
-        if previous != theme:
+    def _renderer_profile_for(self, persona):
+        persona = normalize_persona(persona)
+        if persona == "default":
+            return self.default_renderer.profile
+        if persona == "hyperactive_robot":
+            return self.robot_renderer.profile
+        return "raphael-seal-v4.20"
+
+    def _activate_visual_persona(self, persona):
+        persona = normalize_persona(persona)
+        previous = getattr(self, "visual_persona", "raphael")
+        self.visual_persona = persona
+        self.pending_visual_persona = None
+        self.renderer_profile = self._renderer_profile_for(persona)
+        if previous != persona:
             self.log.info(
-                f"Visual theme switched | from={visual_theme_label(previous)!r} | to={visual_theme_label(theme)!r} | renderer={self.renderer_profile!r}",
+                f"Persona visual switched | from={persona_label(previous)!r} | "
+                f"to={persona_label(persona)!r} | renderer={self.renderer_profile!r}",
                 gui=False,
             )
-        return theme
+        return persona
 
-    def request_visual_theme(self, theme, defer_if_active=True):
-        theme = normalize_visual_theme(theme)
-        current = getattr(self, "visual_theme", "raphael")
-        if theme == current and not self.pending_visual_theme:
+    def request_visual_persona(self, persona, defer_if_active=True):
+        persona = normalize_persona(persona)
+        current = getattr(self, "visual_persona", "raphael")
+        if persona == current and not self.pending_visual_persona:
             return "unchanged"
         busy = (
             getattr(self, "state", "idle") != "idle" or
@@ -982,32 +988,35 @@ class RaphaelOverlay:
             getattr(self, "animation_mode", "none") != "none"
         )
         if defer_if_active and busy:
-            self.pending_visual_theme = theme
+            self.pending_visual_persona = persona
             self.log.info(
-                f"Visual theme switch deferred | current={visual_theme_label(current)!r} | pending={visual_theme_label(theme)!r}",
+                f"Persona visual switch deferred | current={persona_label(current)!r} | "
+                f"pending={persona_label(persona)!r}",
                 gui=False,
             )
             return "deferred"
-        self._activate_visual_theme(theme)
+        self._activate_visual_persona(persona)
         return "applied"
 
-    def _commit_pending_visual_theme(self):
-        pending = getattr(self, "pending_visual_theme", None)
+    def _commit_pending_visual_persona(self):
+        pending = getattr(self, "pending_visual_persona", None)
         if pending:
-            self._activate_visual_theme(pending)
+            self._activate_visual_persona(pending)
             return True
         return False
 
-    def visual_theme_status(self):
-        current = visual_theme_label(getattr(self, "visual_theme", "raphael"))
-        pending = getattr(self, "pending_visual_theme", None)
-        return current, (visual_theme_label(pending) if pending else None)
+    def visual_persona_status(self):
+        current = persona_label(getattr(self, "visual_persona", "raphael"))
+        pending = getattr(self, "pending_visual_persona", None)
+        return current, (persona_label(pending) if pending else None)
 
-    def _draw_sage_or_fallback(self, size, *, state, now, scale, reveal, speaking_mix):
-        if getattr(self, "visual_theme", "raphael") != "great_sage":
+    def _draw_persona_or_fallback(self, size, *, state, now, scale, reveal, speaking_mix):
+        persona = getattr(self, "visual_persona", "raphael")
+        if persona == "raphael":
             return False
+        renderer = self.default_renderer if persona == "default" else self.robot_renderer
         try:
-            self.sage_renderer.draw(
+            renderer.draw(
                 self.canvas,
                 size=size,
                 state=state,
@@ -1019,20 +1028,21 @@ class RaphaelOverlay:
                 reveal=reveal,
                 speaking_mix=speaking_mix,
             )
-            self.renderer_profile = self.sage_renderer.profile
+            self.renderer_profile = renderer.profile
             return True
         except Exception as exc:
-            # Visual failure must never affect speech.  Fall back to the proven
-            # Raphael renderer for this session and keep the event/TTS path alive.
-            self.last_render_error = f"Great Sage renderer fallback: {exc!r}"
+            # Visual failure must never affect speech. Fall back to Raphael's
+            # proven procedural seal for the rest of this session.
+            self.last_render_error = f"{persona_label(persona)} visual fallback: {exc!r}"
             self.log.error(
-                f"Great Sage visual failure; falling back to Raphael | error={exc!r}",
+                f"Persona visual failure; falling back to Raphael seal | "
+                f"persona={persona_label(persona)!r} | error={exc!r}",
                 gui=False,
                 exc_info=True,
             )
-            self.visual_theme = "raphael"
-            self.pending_visual_theme = None
-            self.renderer_profile = "classic-seal-v4.20"
+            self.visual_persona = "raphael"
+            self.pending_visual_persona = None
+            self.renderer_profile = "raphael-seal-v4.20"
             return False
 
     def _apply_capture_mode(self):
@@ -1058,8 +1068,9 @@ class RaphaelOverlay:
 
     def apply_settings(self, settings, log_change=True):
         self.settings = settings
-        self.sage_renderer.update_settings(settings)
-        self.request_visual_theme(settings.get("visual_theme", self.visual_theme), defer_if_active=True)
+        self.default_renderer.update_settings(settings)
+        self.robot_renderer.update_settings(settings)
+        self.request_visual_persona(settings.get("assistant_persona", self.visual_persona), defer_if_active=True)
         self.desktop_hidden = bool(settings.get("overlay_desktop_hidden", self.desktop_hidden))
         size = max(220, min(900, int(settings.get("overlay_size", 420))))
         x = int(settings.get("overlay_x", 80))
@@ -1073,11 +1084,14 @@ class RaphaelOverlay:
         capture_mode, _ = self._apply_capture_mode()
         self._update_visibility()
         if log_change:
+            motion = visual_motion(self.visual_persona)
             self.log.info(
-                f"Overlay configuration | enabled={bool(settings.get('overlay_enabled', True))} | "
-                f"x={x} | y={y} | size={size} | mode='procedural_only' | theme={visual_theme_label(self.visual_theme)!r} | renderer={self.renderer_profile!r} | "
-                f"capture={capture_mode!r} | setup={bool(settings.get('overlay_setup_mode', False))} | "
-                f"ring_speed={float(settings.get('overlay_ring_speed_dps', 16.0)):.1f} | backdrop={bool(settings.get('overlay_backdrop_enabled', False))} | backdrop_opacity={float(settings.get('overlay_backdrop_opacity_percent', 28.0)):.1f}"
+                f"Persona visual configuration | enabled={bool(settings.get('overlay_enabled', True))} | "
+                f"persona={persona_label(self.visual_persona)!r} | profile={self.renderer_profile!r} | "
+                f"x={x} | y={y} | size={size} | capture={capture_mode!r} | "
+                f"setup={bool(settings.get('overlay_setup_mode', False))} | motion={motion!r} | "
+                f"backdrop={bool(settings.get('overlay_backdrop_enabled', False))} | "
+                f"backdrop_opacity={float(settings.get('overlay_backdrop_opacity_percent', 28.0)):.1f}"
             )
 
     def set_state(self, state):
