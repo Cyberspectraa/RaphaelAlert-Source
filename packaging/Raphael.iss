@@ -26,6 +26,8 @@ CloseApplications=no
 RestartApplications=no
 UsePreviousAppDir=yes
 DisableProgramGroupPage=yes
+SetupIconFile=..\assets\raphael.ico
+UninstallDisplayIcon={app}\Raphael.exe
 [Files]
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
