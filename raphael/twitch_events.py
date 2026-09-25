@@ -11,9 +11,9 @@ import unicodedata
 from typing import Callable, Mapping
 
 try:
-    from personas import normalize_persona, compose_twitch_persona
+    from personas import normalize_persona, persona_expression, compose_twitch_persona
 except ImportError:  # package import during tests/tools
-    from .personas import normalize_persona, compose_twitch_persona
+    from .personas import normalize_persona, persona_expression, compose_twitch_persona
 
 _EVENT_TYPES = {
     ('channel.follow', '2'): 'follow',
@@ -165,6 +165,5 @@ def compose_twitch(alert: TwitchAlert, settings: Mapping,
         user,
         count=alert.count,
         reward_title=title,
-        mode=str(settings.get('raphael_personality_mode', 'Balanced')),
-        notice=bool(settings.get('notice_enabled', True)),
+        expression=persona_expression(settings),
     )
