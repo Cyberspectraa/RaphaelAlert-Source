@@ -34,6 +34,13 @@ from visual_themes import (
     GreatSageRenderer, normalize_visual_theme, visual_theme_label, VISUAL_THEMES,
 )
 from profiles import ProfileStore, ProfileError
+from personas import (
+    normalize_persona, persona_label, persona_choices, persona_id_from_label,
+    voice_preferences, pace_offset,
+    compose_follow as compose_persona_follow,
+    compose_gift as compose_persona_gift,
+    compose_moderator_join,
+)
 from ui_themes import UI_THEMES, ui_palette
 
 try:
@@ -121,6 +128,7 @@ DEFAULTS = {
     "alert_sound_volume": 0.28,
     "notice_enabled": True,
     "formal_identification": True,
+    "assistant_persona": "default",
     "raphael_personality_mode": "Balanced",
     "normalize_usernames_for_speech": True,
     "username_safety_filter_enabled": True,
@@ -471,6 +479,10 @@ def load_settings():
                 pass
         if migrated:
             PERSISTENCE_MIGRATION.append("v4.45 refined stock tuning: " + ", ".join(migrated))
+        if "assistant_persona" not in loaded:
+            # Existing migrated installs keep Raphael's historical spoken identity.
+            active_profile = PROFILE_STORE.active_profile()
+            data["assistant_persona"] = "raphael" if active_profile.get("id") == "raphael" else "default"
         if "username_safety_filter_enabled" not in loaded:
             data["username_safety_filter_enabled"] = True
         if "username_safety_extra_blocked_terms" not in loaded:
@@ -575,15 +587,33 @@ def action_allowed(settings, action):
 
 
 def compose_follow_batch(settings, batch):
-    """Compose a concise deterministic follow acknowledgement in the selected Raphael tone."""
+    """Compose a concise deterministic follow acknowledgement in the selected persona."""
     people = list((batch or {}).get("people", {}).values())
     if not people:
         return ""
-    notice = "Notice. " if settings.get("notice_enabled", True) else ""
+    names = [speakable_username(p.get("user", "Viewer"), settings) for p in people]
+    persona = normalize_persona(settings)
     mode = personality_mode(settings)
+    max_chars = max(80, int(settings.get("max_chars", 190)))
 
+    if persona != "raphael":
+        # Keep named groups when they fit; otherwise the persona safely summarizes by count.
+        shown = names if len(names) <= 4 else []
+        line = compose_persona_follow(
+            persona,
+            shown,
+            mode=mode,
+            notice=bool(settings.get("notice_enabled", True)),
+            formal=bool(settings.get("formal_identification", True)),
+            total=len(names),
+        )
+        return line if len(line) <= max_chars else compose_persona_follow(
+            persona, [], mode=mode, total=len(names)
+        )
+
+    notice = "Notice. " if settings.get("notice_enabled", True) else ""
     if len(people) == 1:
-        user = speakable_username(people[0].get("user", "Viewer"), settings)
+        user = names[0]
         prefix = f"{notice}The individual known as {user}" if settings.get("formal_identification", True) else f"{notice}{user}"
         if mode == "Precise":
             return f"{prefix} has followed the stream."
@@ -591,8 +621,6 @@ def compose_follow_batch(settings, batch):
             return f"{prefix} has followed the stream. Welcome. A sound decision."
         return f"{prefix} has followed the stream. Welcome."
 
-    names = [speakable_username(p.get("user", "Viewer"), settings) for p in people]
-    max_chars = max(80, int(settings.get("max_chars", 190)))
     if len(names) <= 4:
         base = f"{notice}{_join_spoken(names)} have followed the stream."
         if mode != "Precise":
@@ -682,14 +710,40 @@ def compose_gift_batch(settings, batch):
     """Create one concise deterministic acknowledgement for a completed gift burst."""
     people = list((batch or {}).get("people", {}).values())
     mode = personality_mode(settings)
+    persona = normalize_persona(settings)
     if not people:
+        if persona == "hyperactive_robot":
+            return "Gift detected! Thank you!"
+        if persona == "default":
+            return "A gift was received. Thank you!"
         if mode == "Precise":
             return "Notice. Gifts have been received."
         return "Notice. Gifts have been received. Thank you."
 
+    names = [speakable_username(p.get("user", "Viewer"), settings) for p in people]
+    if persona != "raphael":
+        if len(people) == 1:
+            person = people[0]
+            gift_phrases = [plural_gift_name(name, int(info.get("count", 1))) for name, info in person.get("gifts", {}).items()]
+            gifts = _join_spoken(gift_phrases[:5])
+            if len(gift_phrases) > 5:
+                gifts += f", plus {len(gift_phrases)-5} other gift types"
+            return compose_persona_gift(
+                persona, names, gifts or "a gift", mode=mode,
+                notice=bool(settings.get("notice_enabled", True)),
+                formal=bool(settings.get("formal_identification", True)),
+                total=1,
+            )
+        max_chars = int(settings.get("max_chars", 190))
+        shown = names if len(names) <= 4 else []
+        line = compose_persona_gift(persona, shown, "gifts", mode=mode, total=len(names))
+        return line if len(line) <= max_chars else compose_persona_gift(
+            persona, [], "gifts", mode=mode, total=len(names)
+        )
+
     if len(people) == 1:
         person = people[0]
-        user = speakable_username(person.get("user", "Viewer"), settings)
+        user = names[0]
         gift_phrases = [plural_gift_name(name, int(info.get("count", 1))) for name, info in person.get("gifts", {}).items()]
         gifts = _join_spoken(gift_phrases[:5])
         if len(gift_phrases) > 5:
@@ -705,7 +759,6 @@ def compose_gift_batch(settings, batch):
             return line + " Thank you."
         return line
 
-    names = [speakable_username(p.get("user", "Viewer"), settings) for p in people]
     max_chars = int(settings.get("max_chars", 190))
     shown = []
     for name in names:
@@ -809,20 +862,23 @@ def sanitize_tail(text, event_name, gift="", count=1, user=""):
 
 
 def compose_notice(settings, user, tail):
-    """Compose the fixed spoken prefix with a routine-stream duration budget.
-
-    Precise is minimal, Balanced keeps Raphael's signature Notice cue, and
-    Characterful retains the longer formal identification as an explicit opt-in.
-    """
+    """Compose a fixed spoken prefix in the selected assistant persona."""
     tail = tail.strip()
     spoken_user = speakable_username(user, settings)
     mode = personality_mode(settings)
+    persona = normalize_persona(settings)
+    if persona == "default":
+        return f"{spoken_user} {tail}".strip()
+    if persona == "hyperactive_robot":
+        robot_tail = tail
+        if robot_tail.lower().startswith("has "):
+            robot_tail = robot_tail[4:]
+        return f"Hey, {spoken_user}! You {robot_tail}".strip()
     if not settings.get("notice_enabled", True) or mode == "Precise":
         return f"{spoken_user} {tail}".strip()
     if mode == "Characterful" and settings.get("formal_identification", True):
         return f"Notice. The individual known as {spoken_user} {tail}".strip()
     return f"Notice. {spoken_user} {tail}".strip()
-
 
 def personality_preview_samples(settings):
     """Return stateless deterministic sample responses for UI preview and diagnostics."""
@@ -2306,12 +2362,19 @@ class WindowsSpeech:
 
     def _choose_voice(self, speaker):
         voices = speaker.GetVoices()
-        preferred = ["jenny", "aria", "zira", "hazel"]
+        preferred = voice_preferences(self.settings)
         all_voices = []
         for i in range(voices.Count):
             token = voices.Item(i)
             desc = str(token.GetDescription())
             all_voices.append((token, desc))
+        if not preferred:
+            # Default persona respects the user's normal Windows SAPI voice.
+            try:
+                token = speaker.Voice
+                return token, str(token.GetDescription())
+            except Exception:
+                pass
         for name in preferred:
             for token, desc in all_voices:
                 if name in desc.lower():
@@ -2349,12 +2412,17 @@ class WindowsSpeech:
             if token is not None:
                 speaker.Voice = token
             self.last_voice_desc = desc
-            pace = int(self.settings.get("speech_rate", 172))
+            base_pace = int(self.settings.get("speech_rate", 172))
+            pace = max(120, min(220, base_pace + pace_offset(self.settings)))
             sapi_rate = self._sapi_rate_from_pace(pace)
             volume = max(0, min(100, int(float(self.settings.get("speech_volume", 1.0)) * 100)))
             speaker.Rate = sapi_rate
             speaker.Volume = volume
-            self.log.info(f"TTS render start | voice={desc!r} | pace={pace} | sapi_rate={sapi_rate} | volume={volume} | chars={len(text)}")
+            self.log.info(
+                f"TTS render start | persona={persona_label(self.settings)!r} | voice={desc!r} | "
+                f"base_pace={base_pace} | effective_pace={pace} | sapi_rate={sapi_rate} | "
+                f"volume={volume} | chars={len(text)}"
+            )
             target.unlink(missing_ok=True)
             stream = win32com.client.Dispatch("SAPI.SpFileStream")
             try:
@@ -3284,10 +3352,12 @@ class EventPipeline:
                 elif event_name == "moderator_join":
                     user, _, _ = parse_event("member", data)
                     spoken_user = speakable_username(user, self.settings)
-                    prefix = "Notice. " if self.settings.get("notice_enabled", True) else ""
-                    spoken = f"{prefix}Moderator {spoken_user} has joined the stream."
-                    if personality_mode(self.settings) == "Characterful":
-                        spoken += " Authority confirmed."
+                    spoken = compose_moderator_join(
+                        normalize_persona(self.settings),
+                        spoken_user,
+                        personality_mode(self.settings),
+                        notice=bool(self.settings.get("notice_enabled", True)),
+                    )
                     self.log.info(f"Moderator announcement composed | user={user!r} | chars={len(spoken)}")
                     is_test_event = bool(isinstance(data, dict) and data.get("_raphael_test"))
                     self._speak(spoken, "moderator_join", track_activity=not is_test_event)
@@ -3645,7 +3715,7 @@ class RaphaelApp:
         self.log.info(f"PERSISTENCE | data_dir={str(DATA_DIR)!r} | settings={str(CONFIG_PATH)!r} | legacy_database=not_accessed")
         for migration in PERSISTENCE_MIGRATION:
             self.log.info(f"PERSISTENCE MIGRATION | {migration}")
-        self.log.info(f"CONFIG | profile={self.settings.get('stream_profile', 'Normal')!r} | response_engine='deterministic/no-genai' | speech_rate={self.settings['speech_rate']} | echo={self.settings['echo_enabled']} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | personality={personality_mode(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | generative_ai=false | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
+        self.log.info(f"CONFIG | profile={self.settings.get('stream_profile', 'Normal')!r} | response_engine='deterministic/no-genai' | speech_rate={self.settings['speech_rate']} | echo={self.settings['echo_enabled']} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | personality={personality_mode(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | generative_ai=false | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
         self.root.title(f"{APP_NAME} v{VERSION}")
         self.root.geometry("1220x860")
         self.root.minsize(1040, 720)
@@ -4134,6 +4204,29 @@ class RaphaelApp:
         ttk.Label(account, text="Switching profiles takes effect after restart. Duplicates copy settings but not Twitch sign-in.", style="CardMuted.TLabel", wraplength=800).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
         account.columnconfigure(1, weight=1)
 
+        persona_card = self._card(cfg, "ASSISTANT PERSONA")
+        ttk.Label(persona_card, text="Spoken persona", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
+        self.persona_var = tk.StringVar(value=persona_label(self.settings))
+        self.persona_box = ttk.Combobox(
+            persona_card,
+            textvariable=self.persona_var,
+            values=persona_choices(),
+            state="readonly",
+            width=28,
+        )
+        self.persona_box.grid(row=0, column=1, sticky="w", pady=5)
+        ttk.Label(
+            persona_card,
+            text=(
+                "Default is neutral and uses your normal Windows voice. Raphael keeps the measured Notice style. "
+                "Hyperactive Robot uses original high-energy robot dialogue, a faster delivery and a male-leaning "
+                "Windows voice preference. Persona is saved separately for each user profile."
+            ),
+            style="CardMuted.TLabel",
+            wraplength=820,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        persona_card.columnconfigure(1, weight=1)
+
         appearance = self._card(cfg, "APPEARANCE")
         ttk.Label(appearance, text="Application theme", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
         self.application_theme_var = tk.StringVar(value=self.ui_theme_mode.title())
@@ -4199,8 +4292,8 @@ class RaphaelApp:
 
         behavior = self._card(cfg, "ALERT STYLE")
         toggle_items = [
-            ("Use ‘Notice.’ introduction", self.notice_var),
-            ("Use ‘The individual known as…’", self.formal_var),
+            ("Raphael: use ‘Notice.’ introduction", self.notice_var),
+            ("Raphael: use ‘The individual known as…’", self.formal_var),
             ("Voice processing / echo", self.echo_var),
             ("Play alert chime", self.chime_var),
             ("Combine rapid gifts", self.gift_batch_var),
@@ -5058,6 +5151,7 @@ class RaphaelApp:
             updated["audio_output"] = self.audio_var.get() or "Default audio device"
             updated["notice_enabled"] = bool(self.notice_var.get())
             updated["formal_identification"] = bool(self.formal_var.get())
+            updated["assistant_persona"] = persona_id_from_label(self.persona_var.get())
             updated["raphael_personality_mode"] = personality_mode({"raphael_personality_mode": self.personality_var.get()})
             updated["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             updated["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
@@ -5113,7 +5207,7 @@ class RaphaelApp:
             self._update_dashboard()
             if self.viewer_count is not None:
                 self._consider_auto_profile(self.viewer_count)
-            self.log.info(f"Settings saved | profile={updated['stream_profile']!r} | auto_profile={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | speech_rate={updated['speech_rate']} | echo={updated['echo_enabled']} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | personality={updated['raphael_personality_mode']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
+            self.log.info(f"Settings saved | profile={updated['stream_profile']!r} | auto_profile={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | speech_rate={updated['speech_rate']} | echo={updated['echo_enabled']} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | personality={updated['raphael_personality_mode']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
         except Exception as exc:
             self.log.error(f"Settings save failure | error={exc!r}", exc_info=True)
 
