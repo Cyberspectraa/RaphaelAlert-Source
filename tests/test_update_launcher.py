@@ -21,4 +21,11 @@ class UpdaterEntrypointTests(unittest.TestCase):
         self.assertNotIn('subprocess.Popen', launcher)
         self.assertNotIn('root.after(60000', launcher)
 
+    def test_update_controls_use_named_toolbar_not_theme_colour(self):
+        launcher = (ROOT / 'raphael' / 'launcher.py').read_text(encoding='utf-8')
+        app = (ROOT / 'raphael' / 'app.py').read_text(encoding='utf-8')
+        self.assertIn('self.toolbar = toolbar', app)
+        self.assertIn("toolbar = getattr(self, 'toolbar', None)", launcher)
+        self.assertNotIn("child.cget('bg') == '#11161E'", launcher)
+
 if __name__ == '__main__': unittest.main()

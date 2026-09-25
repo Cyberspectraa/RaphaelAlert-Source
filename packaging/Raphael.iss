@@ -1,6 +1,6 @@
 #define MyAppName "Raphael TTS"
 #ifndef MyAppVersion
-  #define MyAppVersion "4.49.2"
+  #define MyAppVersion "4.50.0"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\dist\Raphael"
@@ -26,6 +26,8 @@ CloseApplications=no
 RestartApplications=no
 UsePreviousAppDir=yes
 DisableProgramGroupPage=yes
+SetupIconFile=..\assets\raphael.ico
+UninstallDisplayIcon={app}\Raphael.exe
 [Files]
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]

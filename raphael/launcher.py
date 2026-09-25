@@ -20,10 +20,9 @@ from install_handoff import launch_installer
 class UpdatableRaphaelApp(app.RaphaelApp):
     def _build_ui(self):
         super()._build_ui()
-        toolbar = next((child for child in self.root.winfo_children()
-                        if isinstance(child, tk.Frame) and child.cget('bg') == '#11161E'), None)
-        if toolbar is None:
-            raise RuntimeError('Raphael toolbar layout changed; update buttons could not be added')
+        toolbar = getattr(self, 'toolbar', None)
+        if toolbar is None or not isinstance(toolbar, tk.Frame):
+            raise RuntimeError('Raphael toolbar is unavailable; update buttons could not be added')
         self._update_flow = UpdateFlow()
         self._ready_release = None
         self._download_cancel = threading.Event()

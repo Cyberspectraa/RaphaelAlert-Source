@@ -55,8 +55,9 @@ class PipelineTests(unittest.TestCase):
                     'twitch_enabled_redemption': True,
                     'twitch_enabled_rewards': {'42': ['reward-A']}, **override}
         speech = Speech()
-        pipeline = app.EventPipeline(settings, app.DeterministicResponseEngine(settings, Log()),
-                                     speech, Audio(), Log(), lambda _: None)
+        pipeline = app.EventPipeline(
+            settings, speech, Audio(), Log(), lambda _: None
+        )
         return pipeline, speech, settings
 
     def test_both_sources_share_one_worker_and_same_queue(self):

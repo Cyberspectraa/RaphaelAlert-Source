@@ -10,6 +10,11 @@ import re
 import unicodedata
 from typing import Callable, Mapping
 
+try:
+    from personas import normalize_persona, persona_expression, compose_twitch_persona
+except ImportError:  # package import during tests/tools
+    from .personas import normalize_persona, persona_expression, compose_twitch_persona
+
 _EVENT_TYPES = {
     ('channel.follow', '2'): 'follow',
     ('channel.subscribe', '1'): 'subscription',
@@ -140,10 +145,7 @@ def _unsafe(value: str, settings: Mapping) -> bool:
 
 def compose_twitch(alert: TwitchAlert, settings: Mapping,
                    name_formatter: Callable | None = None) -> str:
-    """Fixed local wording. Caller injects app.speakable_username at integration.
-
-    The existing speech boundary applies max_chars, voice and overlay settings.
-    """
+    """Fixed local wording composed in the active assistant persona."""
     if not isinstance(alert, TwitchAlert) or alert.category not in _EVENT_TYPES.values():
         raise ValueError('Unsupported Twitch alert')
     if alert.anonymous:
@@ -154,20 +156,14 @@ def compose_twitch(alert: TwitchAlert, settings: Mapping,
         user = _speech_text(str(display or 'Viewer')) or 'Viewer'
         if _unsafe(alert.user, settings) or _unsafe(user, settings):
             user = 'Viewer'
-    prefix = 'Notice. ' if settings.get('notice_enabled', True) else ''
-    if alert.category == 'follow':
-        tail = f'Twitch follow from {user}.'
-    elif alert.category == 'subscription':
-        tail = f'{user} subscribed on Twitch.'
-    elif alert.category == 'gift_subscription':
-        tail = f'{user} gifted {alert.count} Twitch subscription' + ('s.' if alert.count != 1 else '.')
-    elif alert.category == 'raid':
-        tail = f'{user} raided with {alert.count} viewer' + ('s.' if alert.count != 1 else '.')
-    elif alert.category == 'cheer':
-        tail = f'{user} cheered {alert.count} Bits on Twitch.'
-    else:
-        title = _speech_text(alert.reward_title, max_len=120)
-        if not title or _unsafe(title, settings):
-            title = 'a channel point reward'
-        tail = f'{user} redeemed {title} on Twitch.'
-    return prefix + tail
+    title = _speech_text(alert.reward_title, max_len=120)
+    if alert.category == 'redemption' and (not title or _unsafe(title, settings)):
+        title = 'a channel point reward'
+    return compose_twitch_persona(
+        normalize_persona(settings),
+        alert.category,
+        user,
+        count=alert.count,
+        reward_title=title,
+        expression=persona_expression(settings),
+    )

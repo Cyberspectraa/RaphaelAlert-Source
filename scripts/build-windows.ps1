@@ -1,4 +1,4 @@
-param([string]$Version = '4.49.2')
+param([string]$Version = '4.50.0')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -11,6 +11,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Unable to create clean build environment' }
 $python = Join-Path $root '.buildvenv\Scripts\python.exe'
 & $python -m pip install --disable-pip-version-check -r requirements.lock
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+& $python tools/generate_icon_assets.py
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'assets\raphael_icon.png') -or -not (Test-Path 'assets\raphael.ico')) {
+    throw 'Official Raphael icon generation failed'
+}
 & $python -m unittest discover -s tests -v
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed; refusing build' }
 & $python tools/audit_source.py .
