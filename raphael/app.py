@@ -3532,7 +3532,7 @@ class RaphaelApp:
         self.log.info(f"PERSISTENCE | data_dir={str(DATA_DIR)!r} | settings={str(CONFIG_PATH)!r} | legacy_database=not_accessed")
         for migration in PERSISTENCE_MIGRATION:
             self.log.info(f"PERSISTENCE MIGRATION | {migration}")
-        self.log.info(f"CONFIG | preset={self.settings.get('stream_profile', 'Normal')!r} | response_engine='deterministic' | base_speech_rate={self.settings['speech_rate']} | persona_effects={voice_effects(self.settings)!r} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | expression={persona_expression(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
+        self.log.info(f"CONFIG | preset={self.settings.get('stream_profile', 'Normal')!r} | wording='persona_templates' | base_speech_rate={self.settings['speech_rate']} | persona_effects={voice_effects(self.settings)!r} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | expression={persona_expression(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
         self.root.title(f"{APP_NAME} v{VERSION}")
         self.root.geometry("1220x860")
         self.root.minsize(1040, 720)
@@ -5261,7 +5261,12 @@ class RaphaelApp:
             failures.append("display identity was modified")
         if event_user_key(sample, event_display_name(sample)) != "eliana_live_01":
             failures.append("stable event key was modified")
-        spoken = compose_notice(probe, event_display_name(sample), "has followed the stream. Welcome.")
+        spoken = compose_persona_follow(
+            normalize_persona(probe),
+            [speakable_username(event_display_name(sample), probe)],
+            expression=persona_expression(probe),
+            total=1,
+        )
         if "eliana" not in spoken or "𝘦" in spoken or "🐾" in spoken:
             failures.append("composed speech did not use the normalized username")
         follow_spoken = compose_follow_batch(probe, {"people": {"eliana": {"user": "𝘦𝘭𝘪𝘢𝘯𝘢🐾"}}})
