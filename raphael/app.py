@@ -462,9 +462,9 @@ def load_settings():
         if "assistant_persona" not in loaded:
             # Pre-persona Raphael installs retain the established Raphael voice/style.
             data["assistant_persona"] = "raphael"
-        if "persona_expression" not in loaded and "raphael_personality_mode" in loaded:
+        if "persona_expression" not in loaded and "persona_expression" in loaded:
             data["persona_expression"] = persona_expression(
-                {"raphael_personality_mode": loaded.get("raphael_personality_mode")}
+                {"persona_expression": loaded.get("persona_expression")}
             )
             PERSISTENCE_MIGRATION.append("renamed raphael_personality_mode -> persona_expression")
         if "username_safety_filter_enabled" not in loaded:
@@ -562,52 +562,28 @@ def action_allowed(settings, action):
 
 
 def compose_follow_batch(settings, batch):
-    """Compose a concise deterministic follow acknowledgement in the selected persona."""
+    """Compose a bounded deterministic follow acknowledgement for the active persona."""
     people = list((batch or {}).get("people", {}).values())
     if not people:
         return ""
     names = [speakable_username(p.get("user", "Viewer"), settings) for p in people]
-    persona = normalize_persona(settings)
-    mode = personality_mode(settings)
+    shown = names if len(names) <= 4 else []
+    expression = persona_expression(settings)
+    line = compose_persona_follow(
+        normalize_persona(settings),
+        shown,
+        expression=expression,
+        total=len(names),
+    )
     max_chars = max(80, int(settings.get("max_chars", 190)))
-
-    if persona != "raphael":
-        # Keep named groups when they fit; otherwise the persona safely summarizes by count.
-        shown = names if len(names) <= 4 else []
-        line = compose_persona_follow(
-            persona,
-            shown,
-            mode=mode,
-            notice=bool(settings.get("notice_enabled", True)),
-            formal=bool(settings.get("formal_identification", True)),
-            total=len(names),
-        )
-        return line if len(line) <= max_chars else compose_persona_follow(
-            persona, [], mode=mode, total=len(names)
-        )
-
-    notice = "Notice. " if settings.get("notice_enabled", True) else ""
-    if len(people) == 1:
-        user = names[0]
-        prefix = f"{notice}The individual known as {user}" if settings.get("formal_identification", True) else f"{notice}{user}"
-        if mode == "Precise":
-            return f"{prefix} has followed the stream."
-        if mode == "Characterful":
-            return f"{prefix} has followed the stream. Welcome. A sound decision."
-        return f"{prefix} has followed the stream. Welcome."
-
-    if len(names) <= 4:
-        base = f"{notice}{_join_spoken(names)} have followed the stream."
-        if mode != "Precise":
-            base += " Welcome."
-        if mode == "Characterful":
-            base += " Your presence has been registered."
-        if len(base) <= max_chars:
-            return base
-    base = f"{notice}{len(names)} individuals have followed the stream."
-    if mode != "Precise":
-        base += " Welcome."
-    return base
+    if len(line) <= max_chars:
+        return line
+    return compose_persona_follow(
+        normalize_persona(settings),
+        [],
+        expression=expression,
+        total=len(names),
+    )
 
 def gift_event_meta(data):
     """Extract gift streak metadata from TikFinity/TikTok payload variants."""
@@ -682,80 +658,53 @@ def _join_spoken(items):
 
 
 def compose_gift_batch(settings, batch):
-    """Create one concise deterministic acknowledgement for a completed gift burst."""
+    """Create one bounded deterministic acknowledgement for a completed gift burst."""
     people = list((batch or {}).get("people", {}).values())
-    mode = personality_mode(settings)
     persona = normalize_persona(settings)
+    expression = persona_expression(settings)
     if not people:
         if persona == "hyperactive_robot":
             return "Gift detected! Thank you!"
         if persona == "default":
             return "A gift was received. Thank you!"
-        if mode == "Precise":
-            return "Notice. Gifts have been received."
-        return "Notice. Gifts have been received. Thank you."
+        return "Notice. A gift has been received." + ("" if expression == "Precise" else " Thank you.")
 
     names = [speakable_username(p.get("user", "Viewer"), settings) for p in people]
-    if persona != "raphael":
-        if len(people) == 1:
-            person = people[0]
-            gift_phrases = [plural_gift_name(name, int(info.get("count", 1))) for name, info in person.get("gifts", {}).items()]
-            gifts = _join_spoken(gift_phrases[:5])
-            if len(gift_phrases) > 5:
-                gifts += f", plus {len(gift_phrases)-5} other gift types"
-            return compose_persona_gift(
-                persona, names, gifts or "a gift", mode=mode,
-                notice=bool(settings.get("notice_enabled", True)),
-                formal=bool(settings.get("formal_identification", True)),
-                total=1,
-            )
-        max_chars = int(settings.get("max_chars", 190))
-        shown = names if len(names) <= 4 else []
-        line = compose_persona_gift(persona, shown, "gifts", mode=mode, total=len(names))
-        return line if len(line) <= max_chars else compose_persona_gift(
-            persona, [], "gifts", mode=mode, total=len(names)
-        )
-
     if len(people) == 1:
         person = people[0]
-        user = names[0]
-        gift_phrases = [plural_gift_name(name, int(info.get("count", 1))) for name, info in person.get("gifts", {}).items()]
+        gift_phrases = [
+            plural_gift_name(name, int(info.get("count", 1)))
+            for name, info in person.get("gifts", {}).items()
+        ]
         gifts = _join_spoken(gift_phrases[:5])
         if len(gift_phrases) > 5:
             gifts += f", plus {len(gift_phrases)-5} other gift types"
-        if settings.get("notice_enabled", True):
-            prefix = f"Notice. The individual known as {user}" if settings.get("formal_identification", True) else f"Notice. {user}"
-        else:
-            prefix = user
-        line = f"{prefix} has sent {gifts}.".strip()
-        if mode == "Characterful":
-            return line + " Contribution acknowledged. Thank you."
-        if mode == "Balanced":
-            return line + " Thank you."
-        return line
+        return compose_persona_gift(
+            persona,
+            names,
+            gifts or "a gift",
+            expression=expression,
+            total=1,
+        )
 
-    max_chars = int(settings.get("max_chars", 190))
-    shown = []
-    for name in names:
-        candidate = shown + [name]
-        suffix = _join_spoken(candidate)
-        test = f"Notice. Gifts have been received from {suffix}."
-        if mode != "Precise":
-            test += " Thank you all."
-        if len(test) > max_chars - 8 and shown:
-            break
-        shown.append(name)
-    remaining = len(names) - len(shown)
-    name_text = _join_spoken(shown)
-    if remaining:
-        name_text = f"{name_text}, and {remaining} other" + ("" if remaining == 1 else "s")
-    prefix = "Notice. " if settings.get("notice_enabled", True) else ""
-    line = f"{prefix}Gifts have been received from {name_text}."
-    if mode == "Characterful":
-        return line + " Contributions acknowledged. Thank you all."
-    if mode == "Balanced":
-        return line + " Thank you all."
-    return line
+    max_chars = max(80, int(settings.get("max_chars", 190)))
+    shown = names if len(names) <= 4 else []
+    line = compose_persona_gift(
+        persona,
+        shown,
+        "gifts",
+        expression=expression,
+        total=len(names),
+    )
+    if len(line) <= max_chars:
+        return line
+    return compose_persona_gift(
+        persona,
+        [],
+        "gifts",
+        expression=expression,
+        total=len(names),
+    )
 
 def default_tail(event_name, gift="", count=1):
     if event_name == "follow":
@@ -837,28 +786,18 @@ def sanitize_tail(text, event_name, gift="", count=1, user=""):
 
 
 def compose_notice(settings, user, tail):
-    """Compose a fixed spoken prefix in the selected assistant persona."""
-    tail = tail.strip()
-    spoken_user = speakable_username(user, settings)
-    mode = personality_mode(settings)
-    persona = normalize_persona(settings)
-    if persona == "default":
-        return f"{spoken_user} {tail}".strip()
-    if persona == "hyperactive_robot":
-        robot_tail = tail
-        if robot_tail.lower().startswith("has "):
-            robot_tail = robot_tail[4:]
-        return f"Hey, {spoken_user}! You {robot_tail}".strip()
-    if not settings.get("notice_enabled", True) or mode == "Precise":
-        return f"{spoken_user} {tail}".strip()
-    if mode == "Characterful" and settings.get("formal_identification", True):
-        return f"Notice. The individual known as {spoken_user} {tail}".strip()
-    return f"Notice. {spoken_user} {tail}".strip()
+    """Wrap a trusted deterministic event clause in the active persona cadence."""
+    return compose_persona_tail(
+        normalize_persona(settings),
+        speakable_username(user, settings),
+        str(tail or "").strip(),
+        persona_expression(settings),
+    )
 
 def personality_preview_samples(settings):
     """Return stateless deterministic sample responses for UI preview and diagnostics."""
     base = dict(settings or {})
-    base["raphael_personality_mode"] = personality_mode(settings)
+    base["persona_expression"] = persona_expression(settings)
     follow_new = compose_follow_batch(base, {"people": {"astra": {"user": "Astra"}}})
     follow_group = compose_follow_batch(base, {"people": {
         "nova": {"user": "Nova"},
@@ -3330,7 +3269,7 @@ class EventPipeline:
                     spoken = compose_moderator_join(
                         normalize_persona(self.settings),
                         spoken_user,
-                        personality_mode(self.settings),
+                        persona_expression(self.settings),
                         notice=bool(self.settings.get("notice_enabled", True)),
                     )
                     self.log.info(f"Moderator announcement composed | user={user!r} | chars={len(spoken)}")
@@ -3690,7 +3629,7 @@ class RaphaelApp:
         self.log.info(f"PERSISTENCE | data_dir={str(DATA_DIR)!r} | settings={str(CONFIG_PATH)!r} | legacy_database=not_accessed")
         for migration in PERSISTENCE_MIGRATION:
             self.log.info(f"PERSISTENCE MIGRATION | {migration}")
-        self.log.info(f"CONFIG | profile={self.settings.get('stream_profile', 'Normal')!r} | response_engine='deterministic/no-genai' | speech_rate={self.settings['speech_rate']} | echo={self.settings['echo_enabled']} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | personality={personality_mode(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | generative_ai=false | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
+        self.log.info(f"CONFIG | profile={self.settings.get('stream_profile', 'Normal')!r} | response_engine='deterministic/no-genai' | speech_rate={self.settings['speech_rate']} | echo={self.settings['echo_enabled']} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | personality={persona_expression(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | generative_ai=false | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
         self.root.title(f"{APP_NAME} v{VERSION}")
         self.root.geometry("1220x860")
         self.root.minsize(1040, 720)
@@ -4214,7 +4153,7 @@ class RaphaelApp:
 
         self.notice_var = tk.BooleanVar(value=bool(self.settings.get("notice_enabled", True)))
         self.formal_var = tk.BooleanVar(value=bool(self.settings.get("formal_identification", True)))
-        self.personality_var = tk.StringVar(value=personality_mode(self.settings))
+        self.personality_var = tk.StringVar(value=persona_expression(self.settings))
         self.username_speech_var = tk.BooleanVar(value=bool(self.settings.get("normalize_usernames_for_speech", True)))
         self.username_safety_var = tk.BooleanVar(value=bool(self.settings.get("username_safety_filter_enabled", True)))
         self.echo_var = tk.BooleanVar(value=bool(self.settings.get("echo_enabled", True)))
@@ -4270,7 +4209,7 @@ class RaphaelApp:
         personality_box = ttk.Combobox(
             behavior,
             textvariable=self.personality_var,
-            values=RAPHAEL_PERSONALITY_MODES,
+            values=PERSONA_EXPRESSIONS,
             state="readonly",
             width=22,
         )
@@ -4356,7 +4295,7 @@ class RaphaelApp:
             preview["notice_enabled"] = bool(self.notice_var.get())
             preview["formal_identification"] = bool(self.formal_var.get())
             preview["assistant_persona"] = persona_id_from_label(self.persona_var.get())
-            preview["raphael_personality_mode"] = personality_mode({"raphael_personality_mode": self.personality_var.get()})
+            preview["persona_expression"] = persona_expression({"persona_expression": self.personality_var.get()})
             preview["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             preview["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
             lines = [f"{label}:\n{text}" for label, text in personality_preview_samples(preview)]
@@ -5044,7 +4983,7 @@ class RaphaelApp:
             updated["notice_enabled"] = bool(self.notice_var.get())
             updated["formal_identification"] = bool(self.formal_var.get())
             updated["assistant_persona"] = persona_id_from_label(self.persona_var.get())
-            updated["raphael_personality_mode"] = personality_mode({"raphael_personality_mode": self.personality_var.get()})
+            updated["persona_expression"] = persona_expression({"persona_expression": self.personality_var.get()})
             updated["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             updated["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
             updated["echo_enabled"] = bool(self.echo_var.get())
@@ -5377,7 +5316,7 @@ class RaphaelApp:
         return "PASS", "stream workers alive • TikFinity supervised retry 3→30s • deterministic alert engine • no Discord/model worker"
 
     def _diag_test_personality(self):
-        mode = personality_mode(self.settings)
+        mode = persona_expression(self.settings)
         samples = dict(personality_preview_samples(self.settings))
         failures = []
         max_chars = max(80, int(self.settings.get("max_chars", 190)))
