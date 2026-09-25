@@ -119,7 +119,12 @@ class ControllerTests(unittest.TestCase):
         self.controller.begin_login()
         self.controller.begin_login()  # double click must not create a second auth worker
         self.assertTrue(self.auth.flow_started.wait(1))
-        self.assertTrue(until(lambda: self.browser.call_count == 1))
+        self.assertTrue(
+            until(lambda: self.browser.call_count == 1),
+            f"safe diagnostic: browser_calls={self.browser.call_count}; "
+            f"status={self.controller.snapshot()['status']}; "
+            f"error={self.controller.snapshot()['error']}; "
+            f"login_busy={self.controller._login_busy}")
         self.pump()
         self.assertIn('DISPLAY42', self.controller.snapshot()['login_code'])
         self.assertNotIn('SECRET_DEVICE', repr(self.controller.snapshot()))
