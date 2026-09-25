@@ -20,6 +20,7 @@
   "alert_sound_volume": 0.28,
   "assistant_persona": "default",
   "persona_expression": "Balanced",
+  "default_voice_gender": "Female",
   "normalize_usernames_for_speech": true,
   "username_safety_filter_enabled": true,
   "username_safety_extra_blocked_terms": "",
