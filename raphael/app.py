@@ -43,6 +43,12 @@ from personas import (
     compose_moderator_join,
 )
 from ui_themes import UI_THEMES, ui_palette
+from windows_voice_setup import (
+    UK_TTS_CAPABILITY,
+    capability_state as windows_tts_capability_state,
+    install_uk_tts_capability,
+    open_speech_settings,
+)
 
 try:
     import numpy as np
@@ -2393,6 +2399,34 @@ class WindowsSpeech:
         except Exception as exc:
             return False, repr(exc)
 
+    def installed_voice_inventory(self):
+        """Return installed SAPI voice descriptions grouped by detected gender."""
+        inventory = {"Female": [], "Male": [], "Unknown": []}
+        try:
+            import pythoncom
+            import win32com.client
+            pythoncom.CoInitialize()
+            try:
+                speaker = win32com.client.Dispatch("SAPI.SpVoice")
+                voices = speaker.GetVoices()
+                for i in range(voices.Count):
+                    token = voices.Item(i)
+                    desc = str(token.GetDescription())
+                    gender = self._voice_gender(token)
+                    if not gender:
+                        if self._description_matches_gender(desc, "Male"):
+                            gender = "Male"
+                        elif self._description_matches_gender(desc, "Female"):
+                            gender = "Female"
+                        else:
+                            gender = "Unknown"
+                    inventory[gender].append(desc)
+            finally:
+                pythoncom.CoUninitialize()
+        except Exception as exc:
+            self.log.warning(f"Voice inventory failed | error={exc!r}", gui=False)
+        return inventory
+
     def _render_wav(self, text, target):
         import pythoncom
         import win32com.client
@@ -3703,6 +3737,8 @@ class RaphaelApp:
         self._diagnostic_results = {}
         self._diagnostic_run_id = ""
         self._last_diagnostic_report = None
+        self._voice_setup_running = False
+        self._voice_setup_prompted = set()
         self._background_gui_log_buffer = deque(maxlen=500)
         self.audio = AudioRouter(self.settings, self.log)
         # A Windows logon/background launch must not leave a transparent topmost
@@ -4252,6 +4288,37 @@ class RaphaelApp:
             wraplength=760,
         ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 7))
         row += 1
+
+        self.voice_availability_var = tk.StringVar(value="Windows voices: checking...")
+        ttk.Label(
+            voice,
+            textvariable=self.voice_availability_var,
+            style="CardMuted.TLabel",
+            wraplength=760,
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 5))
+        row += 1
+        voice_tools = ttk.Frame(voice, style="Card.TFrame")
+        voice_tools.grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 9))
+        self.install_windows_voice_btn = ttk.Button(
+            voice_tools,
+            text="Install UK Windows voices",
+            style="Secondary.TButton",
+            command=self.install_windows_voices,
+        )
+        self.install_windows_voice_btn.pack(side="left")
+        ttk.Button(
+            voice_tools,
+            text="Refresh voices",
+            style="Ghost.TButton",
+            command=self.refresh_voice_availability,
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            voice_tools,
+            text="Windows Speech settings",
+            style="Ghost.TButton",
+            command=self.open_windows_speech_settings,
+        ).pack(side="left", padx=(8, 0))
+        row += 1
         row = self._entry(voice, row, "Speech pace", "speech_rate")
         row = self._entry(voice, row, "SAPI voice volume (0.0–1.0)", "speech_volume")
         row = self._entry(voice, row, "Extra stream voice gain (dB)", "speech_gain_db")
@@ -4264,6 +4331,7 @@ class RaphaelApp:
         self.audio_box.pack(side="left", fill="x", expand=True)
         ttk.Button(audio_row, text="Refresh", command=self.refresh_audio).pack(side="left", padx=(8, 0))
         voice.columnconfigure(1, weight=1)
+        self.root.after(150, self.refresh_voice_availability)
 
         behavior = self._card(cfg, "ALERT STYLE")
         toggle_items = [
@@ -5084,6 +5152,7 @@ class RaphaelApp:
                     if ent is not None:
                         ent.delete(0, "end"); ent.insert(0, str(value))
             self._update_dashboard()
+            self.root.after(0, self._offer_missing_persona_voice_setup)
             if self.viewer_count is not None:
                 self._consider_auto_preset(self.viewer_count)
             effects = voice_effects(updated)
@@ -5095,6 +5164,110 @@ class RaphaelApp:
         self.save_config()
         self.overlay.apply_settings(self.settings)
 
+
+    def _required_voice_gender(self, settings=None):
+        settings = settings or self.settings
+        persona = normalize_persona(settings)
+        if persona == "hyperactive_robot":
+            return "Male"
+        if persona == "default":
+            return default_voice_gender(settings)
+        return None
+
+    def refresh_voice_availability(self):
+        var = getattr(self, "voice_availability_var", None)
+        if var is not None:
+            var.set("Windows voices: checking...")
+
+        def worker():
+            inventory = self.speech.installed_voice_inventory()
+            capability = windows_tts_capability_state()
+            female = len(inventory.get("Female", []))
+            male = len(inventory.get("Male", []))
+            unknown = len(inventory.get("Unknown", []))
+            summary = (
+                f"Windows voices: Female {female} • Male {male}"
+                + (f" • Unknown {unknown}" if unknown else "")
+                + f" • UK TTS feature: {capability}"
+            )
+            def apply():
+                if var is not None:
+                    var.set(summary)
+                button = getattr(self, "install_windows_voice_btn", None)
+                if button is not None and not self._voice_setup_running:
+                    button.configure(state="disabled" if capability == "Installed" and male > 0 and female > 0 else "normal")
+            self.root.after(0, apply)
+
+        threading.Thread(target=worker, daemon=True, name="Raphael-VoiceInventory").start()
+
+    def _offer_missing_persona_voice_setup(self):
+        required = self._required_voice_gender(self.settings)
+        if not required:
+            return
+        inventory = self.speech.installed_voice_inventory()
+        if inventory.get(required):
+            return
+        key = (normalize_persona(self.settings), required)
+        if key in self._voice_setup_prompted:
+            return
+        self._voice_setup_prompted.add(key)
+        install = messagebox.askyesno(
+            "Windows voice required",
+            f"{persona_label(self.settings)} needs a {required.lower()} Windows voice, but none was detected.\n\n"
+            "Raphael can ask Windows to install the official UK Text-to-Speech capability from Windows Update. "
+            "Windows will show an administrator/UAC prompt.\n\nInstall it now?",
+            parent=self.root,
+        )
+        if install:
+            self.install_windows_voices()
+
+    def install_windows_voices(self):
+        if self._voice_setup_running:
+            return
+        confirm = messagebox.askyesno(
+            "Install Windows voices",
+            "Install the official English (United Kingdom) Windows Text-to-Speech capability?\n\n"
+            "The files come from Windows Update; Raphael does not bundle Microsoft voice files. "
+            "Windows will ask for administrator approval.",
+            parent=self.root,
+        )
+        if not confirm:
+            return
+        self._voice_setup_running = True
+        button = getattr(self, "install_windows_voice_btn", None)
+        if button is not None:
+            button.configure(state="disabled")
+        if hasattr(self, "voice_availability_var"):
+            self.voice_availability_var.set("Windows voices: waiting for Windows/UAC setup...")
+
+        def worker():
+            ok, detail = install_uk_tts_capability()
+            def finish():
+                self._voice_setup_running = False
+                self.refresh_voice_availability()
+                if ok:
+                    messagebox.showinfo(
+                        "Windows voices",
+                        detail + "\n\nIf the new voice is not visible immediately, restart Raphael once.",
+                        parent=self.root,
+                    )
+                else:
+                    messagebox.showwarning(
+                        "Windows voices",
+                        detail + "\n\nYou can also use Windows Speech settings to install voices manually.",
+                        parent=self.root,
+                    )
+            self.root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True, name="Raphael-WindowsVoiceSetup").start()
+
+    def open_windows_speech_settings(self):
+        if not open_speech_settings():
+            messagebox.showwarning(
+                "Windows Speech settings",
+                "Windows Speech settings could not be opened automatically.",
+                parent=self.root,
+            )
 
     def refresh_audio(self):
         devices=self.audio.devices(force=True); self.audio_box["values"]=devices
