@@ -30,16 +30,16 @@ from twitch_credentials import CredentialStore
 from twitch_reward_eventsub import RewardAwareEventSub
 from twitch_controller import TwitchController
 from twitch_ui import TwitchTab
-from visual_themes import (
-    GreatSageRenderer, normalize_visual_theme, visual_theme_label, VISUAL_THEMES,
-)
+from persona_visuals import DefaultVisualRenderer, HyperactiveRobotRenderer
 from single_user_state import SingleUserState, AppStateError
 from personas import (
-    normalize_persona, persona_label, persona_choices, persona_id_from_label,
-    voice_preferences, pace_offset,
+    PERSONA_EXPRESSIONS,
+    normalize_persona, persona_label, persona_description, persona_choices, persona_id_from_label,
+    persona_expression, persona_visual_profile, voice_preferences, pace_offset,
+    voice_effects, visual_motion, diagnostic_line,
     compose_follow as compose_persona_follow,
     compose_gift as compose_persona_gift,
-    compose_moderator_join,
+    compose_moderator_join, compose_tail as compose_persona_tail,
 )
 from ui_themes import UI_THEMES, ui_palette
 
@@ -126,19 +126,12 @@ DEFAULTS = {
     "audio_output": "Default audio device",
     "alert_sound_enabled": True,
     "alert_sound_volume": 0.28,
-    "notice_enabled": True,
-    "formal_identification": True,
     "assistant_persona": "default",
-    "raphael_personality_mode": "Balanced",
+    "persona_expression": "Balanced",
     "normalize_usernames_for_speech": True,
     "username_safety_filter_enabled": True,
     "username_safety_extra_blocked_terms": "",
-    "echo_enabled": True,
-    "echo_delay_ms": 48,
-    "echo_mix": 0.045,
-    "echo_decay": 0.07,
     "overlay_enabled": True,
-    "visual_theme": "raphael",
     "overlay_desktop_hidden": False,
     "overlay_processing_glow": True,
     "overlay_capture_mode": "transparent",
@@ -146,10 +139,7 @@ DEFAULTS = {
     "overlay_x": 80,
     "overlay_y": 260,
     "overlay_size": 420,
-    "overlay_ring_speed_dps": 10.0,
-    "overlay_inner_speed_dps": -3.5,
     "overlay_pulse_gain": 1.9,
-    "overlay_contrast_width": 2.0,
     "overlay_animation_enabled": True,
     "overlay_enter_seconds": 0.48,
     "overlay_exit_seconds": 0.34,
@@ -454,11 +444,6 @@ def load_settings():
         stock_refine = {
             "speech_rate": (175, DEFAULTS["speech_rate"]),
             "speech_gain_db": (5.0, DEFAULTS["speech_gain_db"]),
-            "echo_delay_ms": (55, DEFAULTS["echo_delay_ms"]),
-            "echo_mix": (0.06, DEFAULTS["echo_mix"]),
-            "echo_decay": (0.08, DEFAULTS["echo_decay"]),
-            "overlay_ring_speed_dps": (11.0, DEFAULTS["overlay_ring_speed_dps"]),
-            "overlay_inner_speed_dps": (-4.0, DEFAULTS["overlay_inner_speed_dps"]),
             "overlay_pulse_gain": (2.1, DEFAULTS["overlay_pulse_gain"]),
             "overlay_enter_seconds": (0.55, DEFAULTS["overlay_enter_seconds"]),
             "overlay_exit_seconds": (0.42, DEFAULTS["overlay_exit_seconds"]),
@@ -477,6 +462,11 @@ def load_settings():
         if "assistant_persona" not in loaded:
             # Pre-persona Raphael installs retain the established Raphael voice/style.
             data["assistant_persona"] = "raphael"
+        if "persona_expression" not in loaded and "raphael_personality_mode" in loaded:
+            data["persona_expression"] = persona_expression(
+                {"raphael_personality_mode": loaded.get("raphael_personality_mode")}
+            )
+            PERSISTENCE_MIGRATION.append("renamed raphael_personality_mode -> persona_expression")
         if "username_safety_filter_enabled" not in loaded:
             data["username_safety_filter_enabled"] = True
         if "username_safety_extra_blocked_terms" not in loaded:
@@ -558,14 +548,6 @@ def event_priority(event_name):
         except ValueError:
             return 50
     return int(EVENT_PRIORITIES.get(name, 50))
-
-
-RAPHAEL_PERSONALITY_MODES = ("Precise", "Balanced", "Characterful")
-
-
-def personality_mode(settings):
-    raw = safe_text((settings or {}).get("raphael_personality_mode", "Balanced"), 30).title()
-    return raw if raw in RAPHAEL_PERSONALITY_MODES else "Balanced"
 
 
 def action_allowed(settings, action):
