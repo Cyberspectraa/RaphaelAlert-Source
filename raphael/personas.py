@@ -10,6 +10,7 @@ from collections.abc import Mapping
 
 
 PERSONA_EXPRESSIONS = ("Precise", "Balanced", "Characterful")
+DEFAULT_VOICE_GENDERS = ("Female", "Male")
 
 PERSONAS = {
     "default": {
@@ -42,7 +43,7 @@ PERSONAS = {
     },
     "hyperactive_robot": {
         "label": "Hyperactive Robot",
-        "description": "Fast, excitable robot banter with the clean orb visual recoloured in warm amber/gold.",
+        "description": "Fast, excitable robot banter with a male voice and the clean orb visual recoloured in warm amber/gold.",
         "voice_preferences": ("david", "mark", "guy", "george", "richard"),
         "pace_offset": 24,
         "visual_profile": "clean_orb_robot",
@@ -89,6 +90,30 @@ def persona_id_from_label(label: str) -> str:
 
 def voice_preferences(value) -> tuple[str, ...]:
     return tuple(PERSONAS[normalize_persona(value)]["voice_preferences"])
+
+
+def default_voice_gender(value) -> str:
+    """Return the user's Default-persona voice choice."""
+    if isinstance(value, Mapping):
+        raw = value.get("default_voice_gender")
+    else:
+        raw = value
+    shown = str(raw or "Female").strip().title()
+    return shown if shown in DEFAULT_VOICE_GENDERS else "Female"
+
+
+def voice_gender_preference(value) -> str | None:
+    """Return a persona-owned SAPI gender requirement when one applies.
+
+    Hyperactive Robot is intentionally male. Default is user-selectable.
+    Raphael keeps its established name-based voice selection unchanged.
+    """
+    persona = normalize_persona(value)
+    if persona == "hyperactive_robot":
+        return "Male"
+    if persona == "default":
+        return default_voice_gender(value if isinstance(value, Mapping) else None)
+    return None
 
 
 def pace_offset(value) -> int:
