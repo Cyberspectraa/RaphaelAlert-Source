@@ -42,11 +42,11 @@ PERSONAS = {
     },
     "hyperactive_robot": {
         "label": "Hyperactive Robot",
-        "description": "Fast, excitable robot banter with an angular amber HUD visual.",
+        "description": "Fast, excitable robot banter with the clean orb visual recoloured in warm amber/gold.",
         "voice_preferences": ("david", "mark", "guy", "george", "richard"),
         "pace_offset": 24,
-        "visual_profile": "robot_hud",
-        "visual_motion": {"outer_speed": 28.0, "inner_speed": -16.0},
+        "visual_profile": "clean_orb_robot",
+        "visual_motion": {"outer_speed": 7.0, "inner_speed": -2.0},
         "voice_effects": {
             "echo_enabled": True,
             "echo_delay_ms": 24,
