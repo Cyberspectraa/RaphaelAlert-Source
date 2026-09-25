@@ -1,4 +1,5 @@
 """v4.50 persona system contract: speech, voice processing and visuals stay coherent."""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -75,6 +76,7 @@ class PersonaAppCleanupTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = (ROOT / "raphael" / "app.py").read_text(encoding="utf-8")
         cls.config = (ROOT / "config" / "settings.json").read_text(encoding="utf-8")
+        cls.config_data = json.loads(cls.config)
 
     def test_retired_independent_visual_identity_is_gone(self):
         self.assertNotIn('"visual_theme"', self.config)
@@ -100,13 +102,13 @@ class PersonaAppCleanupTests(unittest.TestCase):
 
     def test_raphael_visual_fidelity_tuning_is_preserved_but_not_exposed_as_generic_ui(self):
         for key, value in (
-            ("overlay_ring_speed_dps", "10.0"),
-            ("overlay_inner_speed_dps", "-3.5"),
-            ("overlay_contrast_width", "2.0"),
+            ("overlay_ring_speed_dps", 10.0),
+            ("overlay_inner_speed_dps", -3.5),
+            ("overlay_contrast_width", 2.0),
         ):
             with self.subTest(key=key):
                 self.assertIn(f'"{key}": {value}', self.app)
-                self.assertIn(f'"{key}": {value}', self.config)
+                self.assertEqual(float(self.config_data[key]), value)
         self.assertIn('if self.visual_persona == "raphael":', self.app)
         self.assertIn('self.settings.get("overlay_ring_speed_dps", 10.0)', self.app)
         self.assertIn('self.settings.get("overlay_inner_speed_dps", -3.5)', self.app)
