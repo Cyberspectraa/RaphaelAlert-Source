@@ -139,8 +139,10 @@ class PersonaAppCleanupTests(unittest.TestCase):
     def test_robot_timbre_processing_stays_in_existing_audio_pipeline(self):
         self.assertIn("def apply_voice_character(self, audio, rate):", self.app)
         self.assertIn('effects.get("pitch_factor", 1.0)', self.app)
+        self.assertIn('effects.get("bass_cut_hz", 0.0)', self.app)
         self.assertIn('effects.get("presence_boost", 0.0)', self.app)
         self.assertIn('effects.get("robot_drive", 1.0)', self.app)
+        self.assertIn("gentle first-order high-pass", self.app)
         character_at = self.app.index('audio = characterizer(audio, sr)')
         echo_at = self.app.index('audio = self.audio.apply_echo(audio, sr)', character_at)
         gain_at = self.app.index('audio = self.audio.apply_voice_gain(audio)', echo_at)
