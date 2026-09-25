@@ -6,12 +6,17 @@ without Windows audio, TikFinity or a running GUI.
 
 import time
 
-# Gifts are deliberately excluded: dropping a paid acknowledgement silently is
-# worse than announcing it late. Tests/diagnostics are never expired.
+# Gifts and Twitch paid acknowledgements are deliberately excluded: dropping
+# a paid acknowledgement silently is worse than announcing it late.
+# Tests/diagnostics are never expired.
 DEFAULT_EXPIRY_SECONDS = {
     "follow": 45.0,
     "follow_batch": 45.0,
     "moderator_join": 90.0,
+    "twitch_follow": 45.0,
+    "twitch_subscription": 45.0,
+    "twitch_raid": 45.0,
+    "twitch_redemption": 45.0,
 }
 STAMP_KEY = "_raphael_queued_monotonic"
 

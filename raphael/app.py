@@ -23,6 +23,13 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from queue_freshness import stamp_job, stale_job
+from twitch_events import TwitchAlert, compose_twitch
+from twitch_queue_policy import twitch_event_enabled, twitch_queue_priority
+from twitch_auth import TwitchAuth, HTTPSJSONClient, load_public_client_id
+from twitch_credentials import CredentialStore
+from twitch_reward_eventsub import RewardAwareEventSub
+from twitch_controller import TwitchController
+from twitch_ui import TwitchTab
 from visual_themes import (
     GreatSageRenderer, normalize_visual_theme, visual_theme_label, VISUAL_THEMES,
 )
@@ -44,7 +51,7 @@ from always_on import TrayController, WindowsStartupManager, tray_library_availa
 from runtime_paths import resource_root, install_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.48.0"
+VERSION = "4.49.2"
 BASE = resource_root()
 INSTALL_BASE = install_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
@@ -87,6 +94,14 @@ DEFAULTS = {
     "tikfinity_idle_retry_max_seconds": 30.0,
     "max_chars": 190,
     "queue_limit": 8,
+    # Twitch is separate from TikTok; no Twitch events are enabled until configured.
+    "twitch_enabled_follow": False,
+    "twitch_enabled_subscription": False,
+    "twitch_enabled_gift_subscription": False,
+    "twitch_enabled_raid": False,
+    "twitch_enabled_cheer": False,
+    "twitch_enabled_redemption": False,
+    "twitch_enabled_rewards": {},
     "cooldown_seconds": 0.35,
     "gift_batch_enabled": True,
     "gift_batch_quiet_seconds": 1.8,
@@ -516,7 +531,13 @@ EVENT_PRIORITIES = {
 
 
 def event_priority(event_name):
-    return int(EVENT_PRIORITIES.get(str(event_name), 50))
+    name = str(event_name)
+    if name.startswith("twitch_"):
+        try:
+            return twitch_queue_priority(name[len("twitch_"):])
+        except ValueError:
+            return 50
+    return int(EVENT_PRIORITIES.get(name, 50))
 
 
 RAPHAEL_PERSONALITY_MODES = ("Precise", "Balanced", "Characterful")
@@ -2728,6 +2749,10 @@ class EventPipeline:
         return data
 
     def _event_summary(self, event_name, data):
+        if isinstance(data, dict) and data.get("_raphael_source") == "twitch":
+            alert = data.get("_raphael_twitch_alert")
+            if isinstance(alert, TwitchAlert) and event_name == "twitch_" + alert.category:
+                return f"Twitch {alert.category.replace('_', ' ')} • {safe_text(alert.user, 80)}"
         if event_name == "gift_batch":
             people = len((data or {}).get("people", {})) if isinstance(data, dict) else 0
             return f"Gift batch • {people} viewer{'s' if people != 1 else ''}"
@@ -3086,6 +3111,41 @@ class EventPipeline:
                     try: done.set()
                     except Exception: pass
 
+    def enqueue_twitch(self, alert: TwitchAlert, *, test: bool = False) -> bool:
+        """Route a validated Twitch alert into the ONE existing Raphael queue.
+
+        Keep EventPipeline.enqueue's TikTok allow-list unchanged. The worker
+        rechecks permission after waiting so disabled alerts cannot speak.
+        """
+        if not isinstance(alert, TwitchAlert):
+            return False
+        try:
+            priority = twitch_queue_priority(alert.category)
+        except ValueError:
+            return False
+        is_test = test is True
+        if not is_test:
+            self._bump_event_stat("received")
+        if not twitch_event_enabled(self.settings, alert):
+            if not is_test:
+                self._bump_event_stat("suppressed")
+            return False
+        name = "twitch_" + alert.category
+        payload = {"_raphael_source": "twitch", "_raphael_twitch_alert": alert,
+                   "_raphael_test": is_test}
+        try:
+            queued_priority = self._queue_event_job(name, payload, block=False)
+        except queue.Full:
+            if not is_test:
+                self._bump_event_stat("dropped")
+            self.log.warning(f"Twitch event dropped | reason=queue_full | event={name}", gui=False)
+            return False
+        if not is_test:
+            self._bump_event_stat("accepted")
+            self._note_received(name, payload)
+        self.log.info(f"Twitch event queued | event={name} | priority={queued_priority} | queue={self.jobs.qsize()}", gui=False)
+        return True
+
     def _speak(self, spoken, event_label, play_alert=True, track_activity=True):
         spoken = spoken[:int(self.settings.get("max_chars", 190))]
         self.log.info(f"Raphael | event={event_label} | text={spoken!r}")
@@ -3170,6 +3230,20 @@ class EventPipeline:
                     continue
                 self.state_cb("processing")
 
+                # Both platforms share this same worker, audio router and overlay.
+                # Recheck Twitch permissions AFTER cooldown and stale pruning:
+                # toggling an event or reward off while queued must stop speech.
+                twitch_alert = None
+                if (isinstance(data, dict) and data.get("_raphael_source") == "twitch"):
+                    candidate = data.get("_raphael_twitch_alert")
+                    if isinstance(candidate, TwitchAlert) and event_name == "twitch_" + candidate.category:
+                        twitch_alert = candidate
+                    if twitch_alert is None or not twitch_event_enabled(self.settings, twitch_alert):
+                        if not synthetic_event:
+                            self._bump_event_stat("suppressed")
+                        self.log.info(f"Queued Twitch event denied | event={event_name!r} | reason=permission_disabled", gui=False)
+                        continue
+
                 diagnostic_spoken = None
                 if diagnostic_event and isinstance(data, dict):
                     diagnostic_spoken = safe_text(data.get("_raphael_diag_spoken", ""), int(self.settings.get("max_chars", 190))).strip()
@@ -3186,6 +3260,11 @@ class EventPipeline:
                         play_alert=not bool(data.get("_raphael_diag_no_alert", True)),
                         track_activity=False,
                     )
+
+                elif twitch_alert is not None:
+                    spoken = compose_twitch(twitch_alert, self.settings,
+                                            name_formatter=speakable_username)
+                    self._speak(spoken, event_name, track_activity=not test_event)
 
                 elif event_name == "moderator_join":
                     user, _, _ = parse_event("member", data)
@@ -3537,6 +3616,7 @@ class RaphaelApp:
         self.session_started_at = time.time()
         self.status_var = tk.StringVar(value="STANDBY")
         self.connection_var = tk.StringVar(value="TikFinity: OFFLINE")
+        self.twitch_status_var = tk.StringVar(value="Twitch: NOT CONFIGURED")
         self.connection_state = "OFFLINE"
         self.viewer_count = None
         self._auto_profile_candidate = None
@@ -3568,6 +3648,8 @@ class RaphaelApp:
         self.speech = WindowsSpeech(self.settings, self.audio, self.log, self.set_state)
         self.pipeline = EventPipeline(self.settings, self.ai, self.speech, self.audio, self.log, self.set_state)
         self.tikfinity = Tikfinity(self.settings, self.pipeline.enqueue, self.log, self.set_connection, self.on_viewer_count)
+        self.twitch = None  # Optional: Twitch must never prevent TikFinity startup.
+        self._initialize_twitch()
         self.startup_manager = WindowsStartupManager(INSTALL_BASE, self.log)
         # v4.32.0 self-heals the old v4.31.x VBS-based HKCU Run entry and stale
         # paths from previous extracted build folders.  This only repairs an
@@ -3597,6 +3679,43 @@ class RaphaelApp:
         if bool(self.settings.get("startup_auto_prepare", True)):
             self.root.after(900, self._prepare_stream_startup)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        if self.twitch is not None:
+            # Validate stored credentials in a separate worker, never on Tk.
+            self.twitch.reconnect()
+
+    def _on_twitch_status(self, snapshot):
+        """Only the TwitchController main-thread dispatcher invokes this callback."""
+        if self._force_exit:
+            return
+        state = snapshot.get("status", "disconnected")
+        labels = {"not_configured": "SETUP NEEDED", "disconnected": "OFFLINE",
+                  "pending": "SIGN-IN PENDING", "connecting": "CONNECTING",
+                  "reconnecting": "RECONNECTING", "connected": "CONNECTED",
+                  "degraded": "PARTIAL", "permission_required": "PERMISSION NEEDED"}
+        self.twitch_status_var.set("Twitch: " + labels.get(state, "OFFLINE"))
+
+    def _initialize_twitch(self):
+        """Optional in-process Twitch worker; never touches TikFinity's lifecycle."""
+        try:
+            client_id = load_public_client_id(BASE / "config" / "twitch_public_client.json")
+            auth = TwitchAuth(client_id, HTTPSJSONClient(),
+                              CredentialStore(DATA_DIR / "twitch_oauth.dpapi"))
+            def service_factory(publish, status, settings_provider):
+                # The reward-aware service is mandatory: the ungated base
+                # EventSub class must never publish unverified redemptions.
+                return RewardAwareEventSub(auth, None, None, publish,
+                                           status, settings_provider)
+            self.twitch = TwitchController(
+                self.root, lambda: self.settings, save_settings, auth,
+                service_factory, self.pipeline.enqueue_twitch,
+                on_status=self._on_twitch_status)
+            if not client_id:
+                self.twitch_status_var.set("Twitch: SETUP NEEDED")
+        except Exception:
+            # No raw OAuth/HTTP exception text or token data in GUI/logs.
+            self.twitch = None
+            self.twitch_status_var.set("Twitch: UNAVAILABLE")
+            self.log.warning("Twitch integration unavailable; TikFinity remains active", gui=False)
 
     def _on_overlay_position_changed(self, x, y):
         """Synchronize a drag-finished overlay position back into GUI + LocalAppData."""
@@ -3767,6 +3886,10 @@ class RaphaelApp:
         live_col.pack(side="right")
         self.connection_pill = tk.Label(live_col, textvariable=self.connection_var, bg="#352315", fg="#FFD08A", font=("Segoe UI Semibold", 9), padx=10, pady=5)
         self.connection_pill.pack(side="left", padx=(0, 8))
+        self.twitch_pill = tk.Label(live_col, textvariable=self.twitch_status_var,
+                                    bg="#352315", fg="#FFD08A",
+                                    font=("Segoe UI Semibold", 9), padx=10, pady=5)
+        self.twitch_pill.pack(side="left", padx=(0, 8))
         self.status_pill = tk.Label(live_col, textvariable=self.status_var, bg="#301A12", fg="#FF9A3D", font=("Segoe UI Semibold", 9), padx=10, pady=5)
         self.status_pill.pack(side="left")
 
@@ -3787,6 +3910,7 @@ class RaphaelApp:
             ("settings", "Settings"),
             ("overlay", "Visuals"),
             ("advanced", "Advanced"),
+            ("twitch", "Twitch"),
         ):
             frame = ttk.Frame(self.nb, style="Panel.TFrame", padding=16)
             self.nb.add(frame, text=label)
@@ -3804,6 +3928,13 @@ class RaphaelApp:
         self._build_overlay_tab(self.tabs["overlay"])
         self._build_health_tab(self.tabs["health"])
         self._build_diagnostics_tab(self.tabs["diagnostics"])
+        if self.twitch is not None:
+            twitch_view = TwitchTab(self.tabs["twitch"], self.twitch)
+            twitch_view.pack(fill="both", expand=True)
+            self.twitch.bind_view(twitch_view)
+        else:
+            ttk.Label(self.tabs["twitch"], text="Twitch is unavailable. TikTok alerts remain active.",
+                      style="Muted.TLabel").pack(anchor="w")
 
         footer = tk.Frame(self.root, bg="#080B10", padx=18, pady=6)
         footer.pack(fill="x")
@@ -5840,33 +5971,50 @@ class RaphaelApp:
         retired_viewer_keys = {"viewer_memory_enabled", "short_term_memory_minutes", "regular_viewer_threshold", "memory_return_days", "event_history_limit", "event_history_retention_days", "event_history_max_rows", "moderator_hierarchy"}
         if retired_viewer_keys.intersection(self.settings):
             failures.append("retired viewer-memory/event-history settings remain in active configuration")
-        try:
-            app_text = (BASE / "raphael" / "app.py").read_text(encoding="utf-8", errors="replace").casefold()
-            retired_tokens = (
-                "class " + "viewer" + "memory",
-                "import " + "sqlite3",
-                "self." + "memory",
-                "create table if not exists " + "viewers",
-                "create table if not exists " + "events",
-            )
-            for token in retired_tokens:
-                if token in app_text:
-                    failures.append(f"retired viewer-memory runtime token remains: {token}")
-                    break
-        except Exception as exc:
-            failures.append(f"could not audit viewer-memory boundary: {exc!r}")
+        # The portable EXE excludes plaintext Python source by design. On an
+        # installed build verify active runtime state and excluded artifacts;
+        # during source runs retain both source-code audits (including failures
+        # when expected source is missing). Build tests audit source before
+        # packaging, so a missing packaged .py is not evidence of a privacy leak.
+        frozen = bool(getattr(sys, "frozen", False))
+        if frozen:
+            retired_modules = ("discord", "anime_memory", "canon_memory", "viewer_memory")
+            if any(name == prefix or name.startswith(prefix + ".")
+                   for name in tuple(sys.modules) for prefix in retired_modules):
+                failures.append("retired Discord/viewer-memory module loaded")
+            if hasattr(self, "memory"):
+                failures.append("retired viewer-memory runtime object exists")
+        else:
+            try:
+                app_text = (BASE / "raphael" / "app.py").read_text(
+                    encoding="utf-8", errors="replace").casefold()
+                retired_tokens = (
+                    "class " + "viewer" + "memory",
+                    "import " + "sqlite3",
+                    "self." + "memory",
+                    "create table if not exists " + "viewers",
+                    "create table if not exists " + "events",
+                )
+                for token in retired_tokens:
+                    if token in app_text:
+                        failures.append(f"retired viewer-memory runtime token remains: {token}")
+                        break
+            except Exception as exc:
+                failures.append(f"could not audit viewer-memory boundary: {exc!r}")
         retired_artifacts = [BASE / "raphael" / "anime_memory.py", BASE / "anime_memory_seed.zip", BASE / "Open-Anime-Memory.bat"]
         if any(path.exists() for path in retired_artifacts):
             failures.append("retired anime/canon memory package artifacts are still present")
-        try:
-            always_on_text = (BASE / "raphael" / "always_on.py").read_text(encoding="utf-8", errors="replace").casefold()
-            if "discordbridge" in always_on_text or "discord.py" in always_on_text:
-                failures.append("Discord bridge/runtime code remains in always_on.py")
-        except Exception as exc:
-            failures.append(f"could not audit always_on.py: {exc!r}")
+        if not frozen:
+            try:
+                always_on_text = (BASE / "raphael" / "always_on.py").read_text(
+                    encoding="utf-8", errors="replace").casefold()
+                if "discordbridge" in always_on_text or "discord.py" in always_on_text:
+                    failures.append("Discord bridge/runtime code remains in always_on.py")
+            except Exception as exc:
+                failures.append(f"could not audit always_on.py: {exc!r}")
         if failures:
             return "FAIL", "; ".join(failures[:8])
-        return "PASS", "stream-only boundary enforced • Discord/anime/viewer-memory runtimes absent • no event-history database/live-event proof access • no retired subsystem settings • legacy local files left untouched"
+        return "PASS", ("stream-only runtime boundary checks passed • no retired subsystem settings or loaded modules • packaged Python source intentionally absent" if frozen else "stream-only source and runtime boundary checks passed • no retired subsystem settings • legacy local files left untouched")
 
     def _diag_build_report(self, run_id, run_kind, started_wall, finished_wall):
         order = ("application", "privacy", "genai_boundary", "background", "always_on", "personality", "username", "safety", "runtime", "startup", "bridge", "audio", "voice", "tts_resilience", "visual", "event", "queue")
@@ -6023,6 +6171,8 @@ class RaphaelApp:
         if self._force_exit:
             return
         self._force_exit = True
+        if self.twitch is not None:
+            self.twitch.shutdown()
         self.log.info("SHUTDOWN | requested=true")
         try:
             self.save_config()

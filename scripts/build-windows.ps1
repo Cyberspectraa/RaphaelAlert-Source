@@ -1,4 +1,4 @@
-param([string]$Version = '4.48.0')
+param([string]$Version = '4.49.2')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path

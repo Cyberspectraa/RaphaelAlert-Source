@@ -7,12 +7,17 @@ permissions:
   contents: read
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    # Runtime queue tests import the real Tkinter-based Raphael app.
+    # Use the supported Windows target rather than skipping these tests on Ubuntu.
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Run offline unit tests
+          architecture: x64
+      - name: Run offline unit tests, including Twitch shared playback queue
         run: python -m unittest discover -s tests -v
