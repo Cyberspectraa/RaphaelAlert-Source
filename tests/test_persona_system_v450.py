@@ -128,6 +128,14 @@ class PersonaAppCleanupTests(unittest.TestCase):
         self.assertIn('token.GetAttribute("Gender")', self.app)
         self.assertIn('"default_voice_gender": "Female"', self.config)
 
+    def test_missing_voice_setup_is_windows_owned_and_user_confirmed(self):
+        self.assertIn("install_uk_tts_capability", self.app)
+        self.assertIn('text="Install UK Windows voices"', self.app)
+        self.assertIn('"Windows voice required"', self.app)
+        self.assertIn("Windows will show an administrator/UAC prompt", self.app)
+        self.assertIn("The files come from Windows Update", self.app)
+        self.assertIn("self._offer_missing_persona_voice_setup", self.app)
+
     def test_persona_tts_drives_live_visual_waveform(self):
         # Regression: v4.50 renamed the TTS playback label to persona_voice while
         # AudioRouter still listened only for raphael_voice, leaving the speaking
