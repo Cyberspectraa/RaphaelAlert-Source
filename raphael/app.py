@@ -1906,11 +1906,13 @@ class AudioRouter:
         return arr, rate
 
     def apply_echo(self, audio, rate):
-        if np is None or not self.settings.get("echo_enabled", True):
+        """Apply the active persona's built-in voice-processing preset."""
+        effects = voice_effects(self.settings)
+        if np is None or not effects.get("echo_enabled", False):
             return audio
-        delay_ms = max(1, int(self.settings.get("echo_delay_ms", 48)))
-        mix = max(0.0, min(0.35, float(self.settings.get("echo_mix", 0.045))))
-        decay = max(0.0, min(0.5, float(self.settings.get("echo_decay", 0.07))))
+        delay_ms = max(1, int(effects.get("echo_delay_ms", 1)))
+        mix = max(0.0, min(0.35, float(effects.get("echo_mix", 0.0))))
+        decay = max(0.0, min(0.5, float(effects.get("echo_decay", 0.0))))
         if mix <= 0:
             return audio
         dry = audio.astype(np.float32)
@@ -1926,7 +1928,7 @@ class AudioRouter:
         return out.astype(np.int16)
 
     def apply_voice_gain(self, audio):
-        """Boost Raphael voice after SAPI/echo with a soft limiter.
+        """Boost the active persona voice after SAPI/effects with a soft limiter.
 
         SAPI's own volume tops out at 100, so a separate digital gain stage is
         required when a virtual stream mix still sounds quiet.  tanh limiting
@@ -2379,10 +2381,10 @@ class WindowsSpeech:
             audio, sr = self.audio.read_wav(temp)
             audio = self.audio.apply_echo(audio, sr)
             audio = self.audio.apply_voice_gain(audio)
+            effects = voice_effects(self.settings)
             self.log.info(
-                f"Voice processing | echo={bool(self.settings.get('echo_enabled', True))} | "
-                f"delay_ms={self.settings.get('echo_delay_ms')} | mix={self.settings.get('echo_mix')} | "
-                f"decay={self.settings.get('echo_decay')} | gain_db={float(self.settings.get('speech_gain_db', 4.5)):.1f}",
+                f"Voice processing | persona={persona_label(self.settings)!r} | effects={effects!r} | "
+                f"gain_db={float(self.settings.get('speech_gain_db', 4.5)):.1f}",
                 gui=False,
             )
             if self._cancelled(cancel_event, self._cancel_current):
@@ -2391,7 +2393,7 @@ class WindowsSpeech:
             stage = "playback"
             self._set_stage(cycle_id, stage)
             self.state_cb("speaking")
-            self.audio.play_array(audio, sr, "raphael_voice")
+            self.audio.play_array(audio, sr, "persona_voice")
             if self._cancelled(cancel_event, self._cancel_current):
                 raise OperatorCancelled("speech cancelled during playback")
 
