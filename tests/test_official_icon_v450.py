@@ -44,9 +44,19 @@ class OfficialIconTests(unittest.TestCase):
 
     def test_windows_and_tray_share_same_runtime_png(self):
         self.assertIn('APP_ICON_PATH = BASE / "assets" / "raphael_icon.png"', self.app)
+        self.assertIn('APP_ICON_ICO_PATH = BASE / "assets" / "raphael.ico"', self.app)
+        self.assertIn("window.iconbitmap(str(APP_ICON_ICO_PATH))", self.app)
+        self.assertIn("window.after_idle(apply_windows_ico)", self.app)
         self.assertIn("apply_window_icon(self.root)", self.app)
         self.assertIn("apply_window_icon(self.window)", self.app)
         self.assertIn('resource_root() / "assets" / "raphael_icon.png"', self.tray)
+
+    def test_disabled_secondary_buttons_stay_inside_app_palette(self):
+        self.assertIn('"Secondary.TButton", font=', self.app)
+        self.assertIn('background=[("disabled", control)', self.app)
+        self.assertIn('foreground=[("disabled", self.MUTED)', self.app)
+        self.assertIn('lightcolor=[("disabled", control)', self.app)
+        self.assertIn('darkcolor=[("disabled", control)', self.app)
 
 
 if __name__ == "__main__":
