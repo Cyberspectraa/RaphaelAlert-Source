@@ -1127,7 +1127,7 @@ class RaphaelOverlay:
                     self.draw_state = "idle"
                     self.animation_mode = "none"
                     self.log.info("Overlay state | state=idle", gui=False)
-                    self._commit_pending_visual_theme()
+                    self._commit_pending_visual_persona()
             self._update_visibility()
             return
 
@@ -1338,7 +1338,7 @@ class RaphaelOverlay:
         extent = (360.0 / segments) * coverage
         step = 360.0 / segments
         box = (cx-radius, cy-radius, cx+radius, cy+radius)
-        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
+        contrast = 2
         for i in range(segments):
             start = angle + i*step
             # Dark navy under-stroke keeps the luminous geometry readable over bright/busy footage.
@@ -1353,7 +1353,7 @@ class RaphaelOverlay:
 
     def _draw_processing(self, size, now, scale=1.0, reveal=1.0):
         import math
-        if self._draw_sage_or_fallback(size, state="processing", now=now, scale=scale, reveal=reveal, speaking_mix=0.0):
+        if self._draw_persona_or_fallback(size, state="processing", now=now, scale=scale, reveal=reveal, speaking_mix=0.0):
             return
         if not self.settings.get("overlay_processing_glow", True):
             return
@@ -1362,7 +1362,7 @@ class RaphaelOverlay:
         reveal = max(0.0, min(1.0, float(reveal)))
         radius = size * 0.34 * scale
         phase = (math.sin(now * 2.2) + 1.0) / 2.0
-        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
+        contrast = 2
 
         # Processing is deliberately dimmer than speaking, but has enough contrast
         # to remain visible while Raphael is collecting a burst of gifts.
@@ -1407,13 +1407,13 @@ class RaphaelOverlay:
 
     def _draw_speaking(self, size, scale=1.0, reveal=1.0):
         import math
-        if self._draw_sage_or_fallback(size, state="speaking", now=time.perf_counter(), scale=scale, reveal=reveal, speaking_mix=1.0):
+        if self._draw_persona_or_fallback(size, state="speaking", now=time.perf_counter(), scale=scale, reveal=reveal, speaking_mix=1.0):
             return
         cx = cy = size / 2
         scale = max(0.05, float(scale))
         reveal = max(0.0, min(1.0, float(reveal)))
         radius = size * 0.405 * scale
-        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
+        contrast = 2
 
         def outlined_oval(rr, color, width):
             self.canvas.create_oval(cx-rr, cy-rr, cx+rr, cy+rr,
@@ -1500,7 +1500,7 @@ class RaphaelOverlay:
         return t*t*(3.0 - 2.0*t)
 
     def _draw_processing_to_speaking(self, size, now, blend, scale=1.0, reveal=1.0):
-        if self._draw_sage_or_fallback(size, state="speaking", now=now, scale=scale, reveal=reveal, speaking_mix=self._smoothstep(blend)):
+        if self._draw_persona_or_fallback(size, state="speaking", now=now, scale=scale, reveal=reveal, speaking_mix=self._smoothstep(blend)):
             return
         """Morph the live processing manifestation into the speaking one.
 
@@ -1512,7 +1512,7 @@ class RaphaelOverlay:
         cx = cy = size / 2
         scale = max(0.05, float(scale))
         reveal = max(0.0, min(1.0, float(reveal)))
-        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
+        contrast = 2
 
         # Processing uses a tighter circle. It expands into the full speaking seal.
         radius = size * (0.34 + 0.065*b) * scale
@@ -1609,7 +1609,7 @@ class RaphaelOverlay:
             pad, pad, size-pad, size-pad, outline="#F2FEFF", width=2, dash=(7, 5), tags="frame"
         )
         self.canvas.create_text(
-            size/2, max(18, size*0.055), text=f"{visual_theme_label(self.visual_theme).upper()} VISUALS — CAPTURE THIS WINDOW",
+            size/2, max(18, size*0.055), text=f"{persona_label(self.visual_persona).upper()} VISUAL — CAPTURE THIS WINDOW",
             fill="#F2FEFF", font=("Segoe UI", max(8, int(size*0.026)), "bold"), tags="frame"
         )
         self.canvas.create_text(
@@ -1666,7 +1666,7 @@ class RaphaelOverlay:
                     self.animation_reveal = 0.0
                     self.display_level = 0.0
                     self.log.info("Overlay dismissal complete | state=idle", gui=False)
-                    self._commit_pending_visual_theme()
+                    self._commit_pending_visual_persona()
                 else:
                     eased = self._ease_in_cubic(p)
                     self.animation_scale = 1.0 - 0.46 * eased
@@ -1695,7 +1695,8 @@ class RaphaelOverlay:
 
             active_state = self.draw_state
             if active_state in ("processing", "speaking"):
-                base_speed = float(self.settings.get("overlay_ring_speed_dps", 10.0))
+                motion = visual_motion(self.visual_persona)
+                base_speed = float(motion.get("outer_speed", 10.0))
                 if transition_active and self.state_transition_from == "processing" and self.state_transition_to == "speaking":
                     speed_factor = 0.42 + (1.0 - 0.42) * self.state_transition_blend
                 elif transition_active and self.state_transition_from == "speaking" and self.state_transition_to == "processing":
@@ -1707,7 +1708,7 @@ class RaphaelOverlay:
                     speed *= 1.75
                 self.angle = (self.angle + speed * dt) % 360.0
 
-                inner_base = float(self.settings.get("overlay_inner_speed_dps", -3.5))
+                inner_base = float(motion.get("inner_speed", -3.5))
                 inner_factor = 0.62 + 0.38 * speed_factor
                 self.inner_angle = (self.inner_angle + inner_base * inner_factor * dt) % 360.0
 
@@ -4372,7 +4373,7 @@ class RaphaelApp:
             ("audio", "Audio output"),
             ("voice", "Windows TTS"),
             ("tts_resilience", "TTS / audio resilience"),
-            ("visual", "Raphael visual"),
+            ("visual", "Persona visual"),
             ("event", "Event pipeline"),
             ("queue", "Queue / serialization"),
         )
@@ -4429,24 +4430,17 @@ class RaphaelApp:
         demo_btn.pack(side="right")
         live.columnconfigure(1, weight=1)
 
-        identity = self._card(overlay, "VISUAL IDENTITY — AUTO-SAVED")
-        ttk.Label(identity, text="Active visual", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        self.visual_theme_var = tk.StringVar(value=visual_theme_label(self.settings.get("visual_theme", "raphael")))
-        theme_box = ttk.Combobox(
-            identity,
-            textvariable=self.visual_theme_var,
-            state="readonly",
-            width=32,
-            values=("Raphael", "Great Sage"),
-        )
-        theme_box.grid(row=0, column=1, sticky="ew", pady=5)
-        theme_box.bind("<<ComboboxSelected>>", lambda _e: self._visual_theme_changed())
+        persona_visual = self._card(overlay, "PERSONA VISUAL")
+        ttk.Label(persona_visual, text="Active persona", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
+        self.visual_persona_var = tk.StringVar(value=persona_label(self.settings))
+        ttk.Label(persona_visual, textvariable=self.visual_persona_var, style="Card.TLabel").grid(row=0, column=1, sticky="w", pady=5)
         ttk.Label(
-            identity,
-            text="A change during speech is applied after the current alert finishes.",
+            persona_visual,
+            text="The capture visual follows the Assistant Persona automatically. Change personas in Settings or from the top toolbar.",
             style="CardMuted.TLabel",
+            wraplength=800,
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        identity.columnconfigure(1, weight=1)
+        persona_visual.columnconfigure(1, weight=1)
 
         main = self._card(overlay, "VISUAL OPTIONS — AUTO-SAVED")
         self.overlay_enabled_var = tk.BooleanVar(value=bool(self.settings.get("overlay_enabled", True)))
@@ -4456,9 +4450,9 @@ class RaphaelApp:
         self.overlay_animation_var = tk.BooleanVar(value=bool(self.settings.get("overlay_animation_enabled", True)))
         self.overlay_backdrop_var = tk.BooleanVar(value=bool(self.settings.get("overlay_backdrop_enabled", False)))
         visual_toggles = [
-            ("Enable Raphael Visuals", self.overlay_enabled_var),
+            ("Enable Persona Visual", self.overlay_enabled_var),
             ("Keep capture hidden from desktop", self.overlay_hidden_var),
-            ("Show processing manifestation", self.overlay_processing_var),
+            ("Show processing visual", self.overlay_processing_var),
             ("Animate appear / disappear", self.overlay_animation_var),
             ("Setup Mode border / label", self.overlay_setup_var),
             ("Soft black circular backdrop", self.overlay_backdrop_var),
@@ -4500,10 +4494,7 @@ class RaphaelApp:
             ("Overlay X", "overlay_x"),
             ("Overlay Y", "overlay_y"),
             ("Overlay size", "overlay_size"),
-            ("Outer ring speed (deg/sec)", "overlay_ring_speed_dps"),
-            ("Inner ring speed (deg/sec)", "overlay_inner_speed_dps"),
             ("Voice pulse sensitivity", "overlay_pulse_gain"),
-            ("Contrast outline width", "overlay_contrast_width"),
             ("Manifestation time (seconds)", "overlay_enter_seconds"),
             ("Dismissal time (seconds)", "overlay_exit_seconds"),
             ("Processing → speaking transition (seconds)", "overlay_state_transition_seconds"),
@@ -4520,24 +4511,6 @@ class RaphaelApp:
         ttk.Label(savebar, text="On/off switches save instantly. Numeric tuning is applied when you save.", style="CardMuted.TLabel").pack(side="left")
         ttk.Button(savebar, text="Apply & Save", style="Accent.TButton", command=self.apply_overlay).pack(side="right")
         self._update_visual_controls_status()
-
-    def _visual_theme_changed(self):
-        try:
-            label = self.visual_theme_var.get().strip()
-            requested = "great_sage" if label.casefold() == "great sage" else "raphael"
-            updated = dict(self.settings)
-            updated["visual_theme"] = requested
-            save_settings(updated)
-            self.settings = updated
-            result = self.overlay.request_visual_theme(requested, defer_if_active=True)
-            self._update_dashboard()
-            self._update_visual_controls_status()
-            self.log.info(
-                f"Visual identity auto-saved | requested={visual_theme_label(requested)!r} | apply={result}",
-                gui=False,
-            )
-        except Exception as exc:
-            self.log.error(f"Visual identity save failure | error={exc!r}", exc_info=True)
 
     def _visual_toggle_changed(self):
         """Immediately persist the visual switches without changing unrelated settings."""
@@ -4595,9 +4568,10 @@ class RaphaelApp:
                 capture = "RUNNING • VISIBLE ON DESKTOP"
             mode = str(self.settings.get("overlay_capture_mode", "transparent"))
             self.visual_state_var.set(state)
-            active_theme, pending_theme = self.overlay.visual_theme_status()
-            pending_text = f" • switch queued: {pending_theme}" if pending_theme else ""
-            self.visual_capture_status_var.set(f"{capture} • {mode} • {active_theme} • {self.overlay.renderer_profile}{pending_text}")
+            active_persona, pending_persona = self.overlay.visual_persona_status()
+            pending_text = f" • switch queued: {pending_persona}" if pending_persona else ""
+            self.visual_persona_var.set(active_persona)
+            self.visual_capture_status_var.set(f"{capture} • {mode} • {active_persona} • {self.overlay.renderer_profile}{pending_text}")
         except Exception:
             pass
 
@@ -4606,7 +4580,7 @@ class RaphaelApp:
         self._update_dashboard()
 
     def _readiness_summary(self):
-        critical = ("Alert engine", "Windows TTS", "Audio output", "Raphael Visuals", "Event queues")
+        critical = ("Alert engine", "Windows TTS", "Audio output", "Persona Visuals", "Event queues")
         known = [self._health_cache.get(name) for name in critical]
         if not all(item is not None for item in known):
             return "CHECKING", "warn"
@@ -4705,7 +4679,7 @@ class RaphaelApp:
         self._page_header(parent, "SYSTEM HEALTH", "Live status for every service Raphael depends on. Green is ready, amber is usable with a warning, and red needs attention.")
         self.health_rows = {}
         grid = self._card(parent, "LIVE COMPONENT STATUS")
-        for i, name in enumerate(("Startup readiness", "Background runtime", "Privacy boundary", "TikFinity", "Alert engine", "Windows TTS", "Audio output", "Raphael Visuals", "Event queues")):
+        for i, name in enumerate(("Startup readiness", "Background runtime", "Privacy boundary", "TikFinity", "Alert engine", "Windows TTS", "Audio output", "Persona Visuals", "Event queues")):
             ttk.Label(grid, text=name, style="Card.TLabel", width=20).grid(row=i, column=0, sticky="w", pady=7)
             var = tk.StringVar(value="CHECKING…")
             lbl = tk.Label(grid, textvariable=var, bg=self.CARD, fg=self.WARN_TEXT, anchor="w", font=("Segoe UI Semibold", 10))
@@ -4890,7 +4864,7 @@ class RaphaelApp:
             exists = bool(self.overlay.window.winfo_exists())
         except Exception:
             exists = False
-        self._set_health("Raphael Visuals", "RUNNING" if visuals_on and exists else "DISABLED", "ok" if visuals_on and exists else "warn")
+        self._set_health("Persona Visuals", "RUNNING" if visuals_on and exists else "DISABLED", "ok" if visuals_on and exists else "warn")
         with self.pipeline.gift_cv:
             pending_gifts = bool(self.pipeline.gift_pending or self.pipeline.gift_people or self.pipeline.gift_summaries_pending)
         with self.pipeline.follow_cv:
@@ -4972,9 +4946,9 @@ class RaphaelApp:
         return row+1
 
     def _typed(self, key, value):
-        if key in ("speech_rate","echo_delay_ms","overlay_x","overlay_y","overlay_size","auto_profile_normal_viewers","auto_profile_busy_viewers"):
+        if key in ("speech_rate","overlay_x","overlay_y","overlay_size","auto_profile_normal_viewers","auto_profile_busy_viewers"):
             return int(value)
-        if key in ("speech_volume","speech_gain_db","alert_sound_volume","echo_mix","echo_decay","gift_batch_quiet_seconds","gift_batch_max_seconds","moderator_join_cooldown_minutes","follow_duplicate_cooldown_minutes","overlay_ring_speed_dps","overlay_inner_speed_dps","overlay_pulse_gain","overlay_contrast_width","overlay_enter_seconds","overlay_exit_seconds","overlay_state_transition_seconds","overlay_backdrop_opacity_percent","overlay_backdrop_size_percent","overlay_backdrop_softness_percent","auto_profile_stability_seconds","tts_cycle_timeout_seconds","alert_playback_timeout_seconds","tikfinity_idle_retry_max_seconds"):
+        if key in ("speech_volume","speech_gain_db","alert_sound_volume","gift_batch_quiet_seconds","gift_batch_max_seconds","moderator_join_cooldown_minutes","follow_duplicate_cooldown_minutes","overlay_pulse_gain","overlay_enter_seconds","overlay_exit_seconds","overlay_state_transition_seconds","overlay_backdrop_opacity_percent","overlay_backdrop_size_percent","overlay_backdrop_softness_percent","auto_profile_stability_seconds","tts_cycle_timeout_seconds","alert_playback_timeout_seconds","tikfinity_idle_retry_max_seconds"):
             return float(value)
         return value
 
@@ -5126,7 +5100,7 @@ class RaphaelApp:
         try:
             if not self.settings.get("overlay_enabled", True):
                 self.log.warning("Visual preview requested while visuals are disabled")
-                messagebox.showwarning("Raphael Visual Preview", "Raphael visuals are disabled in Settings → Visuals.")
+                messagebox.showwarning("Persona Visual Preview", "Persona visuals are disabled in Settings → Visuals.")
                 return
             was_hidden = bool(getattr(self.overlay, "desktop_hidden", False))
             if was_hidden:
@@ -5723,7 +5697,7 @@ class RaphaelApp:
                 exists = bool(self.overlay.window.winfo_exists())
                 outcome["exists"] = exists
                 if not exists:
-                    raise RuntimeError("Raphael visual window does not exist")
+                    raise RuntimeError("Persona visual window does not exist")
                 self.overlay.last_render_error = ""
                 self.overlay.peak_frame_items = 0
                 self.overlay.demo_transition()
@@ -5741,7 +5715,7 @@ class RaphaelApp:
         if self.overlay.last_render_error:
             return "FAIL", f"Renderer reported: {safe_text(self.overlay.last_render_error, 140)}"
         if not self.settings.get("overlay_enabled", True):
-            return "WARN", "Renderer responded, but Raphael visuals are disabled in Settings"
+            return "WARN", "Renderer responded, but Persona visuals are disabled in Settings"
         peak = int(getattr(self.overlay, "peak_frame_items", 0))
         if peak < 40:
             return "FAIL", f"Renderer produced too little geometry (peak items={peak})"
