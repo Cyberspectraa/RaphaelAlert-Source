@@ -59,13 +59,13 @@ class PersonaTests(unittest.TestCase):
         self.assertGreater(pace_offset("hyperactive_robot"), 0)
         self.assertEqual(persona_visual_profile("default"), "clean_orb")
         self.assertEqual(persona_visual_profile("raphael"), "raphael_seal")
-        self.assertEqual(persona_visual_profile("hyperactive_robot"), "robot_hud")
+        self.assertEqual(persona_visual_profile("hyperactive_robot"), "clean_orb_robot")
         self.assertFalse(voice_effects("default")["echo_enabled"])
         self.assertTrue(voice_effects("raphael")["echo_enabled"])
         self.assertTrue(voice_effects("hyperactive_robot")["echo_enabled"])
-        self.assertGreater(
-            visual_motion("hyperactive_robot")["outer_speed"],
-            visual_motion("raphael")["outer_speed"],
+        self.assertEqual(
+            visual_motion("hyperactive_robot"),
+            visual_motion("default"),
         )
 
     def test_other_alert_classes_are_persona_aware(self):
