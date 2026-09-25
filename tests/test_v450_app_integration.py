@@ -4,12 +4,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "raphael" / "app.py"
+PERSONAS = ROOT / "raphael" / "personas.py"
 
 
 class V450AppIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.text = APP.read_text(encoding="utf-8")
+        cls.personas = PERSONAS.read_text(encoding="utf-8")
 
     def test_app_is_v450_and_returns_to_single_user_storage(self):
         self.assertIn('VERSION = "4.50.0"', self.text)
@@ -22,18 +24,19 @@ class V450AppIntegrationTests(unittest.TestCase):
     def test_gui_exposes_personas_and_global_appearance_controls(self):
         for token in (
             "ASSISTANT PERSONA",
-            "Default",
-            "Raphael",
-            "Hyperactive Robot",
             "Apply Persona",
             "APPEARANCE",
             "Light",
             "Dark",
             "System",
             "set_application_theme",
+            "persona_choices()",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, self.text)
+        for persona_label in ("Default", "Raphael", "Hyperactive Robot"):
+            with self.subTest(persona=persona_label):
+                self.assertIn(f'"label": "{persona_label}"', self.personas)
         for retired in (
             "USER PROFILE",
             "Switch Profile",
