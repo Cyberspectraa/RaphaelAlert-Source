@@ -152,6 +152,16 @@ class TwitchEventAdapterTests(unittest.TestCase):
         self.assertNotIn('\u200b', compose_twitch(unsafe, {}))
         self.assertNotIn('\n', compose_twitch(unsafe, {}))
 
+    def test_hyperactive_robot_persona_changes_twitch_wording(self):
+        alert = self.convert('channel.raid')
+        spoken = compose_twitch(alert, {
+            'assistant_persona': 'hyperactive_robot',
+            'raphael_personality_mode': 'Balanced',
+        })
+        self.assertIn('Incoming raid!', spoken)
+        self.assertIn('12 viewers', spoken)
+        self.assertNotIn('Notice.', spoken)
+
     def test_alert_is_immutable_and_not_a_raw_event_payload(self):
         alert = self.convert('channel.cheer')
         with self.assertRaises(FrozenInstanceError):
