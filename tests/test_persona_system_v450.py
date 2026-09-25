@@ -118,6 +118,17 @@ class PersonaAppCleanupTests(unittest.TestCase):
         self.assertNotIn("Inner ring speed (deg/sec)", self.app)
         self.assertNotIn("Contrast outline width", self.app)
 
+    def test_persona_tts_drives_live_visual_waveform(self):
+        # Regression: v4.50 renamed the TTS playback label to persona_voice while
+        # AudioRouter still listened only for raphael_voice, leaving the speaking
+        # visual almost static. Keep the playback label and level monitor coupled.
+        self.assertIn('self.audio.play_array(audio, sr, "persona_voice")', self.app)
+        self.assertGreaterEqual(
+            self.app.count('description in ("raphael_voice", "persona_voice")'),
+            2,
+        )
+        self.assertIn("self.voice_level_cb(level)", self.app)
+
     def test_visual_ui_is_persona_generic(self):
         self.assertIn("Enable Persona Visual", self.app)
         self.assertIn("Persona Visuals", self.app)
