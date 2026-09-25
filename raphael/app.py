@@ -140,6 +140,12 @@ DEFAULTS = {
     "overlay_y": 260,
     "overlay_size": 420,
     "overlay_pulse_gain": 1.9,
+    # Raphael renderer fidelity: these historical values are intentionally kept
+    # as hidden compatibility settings. They affect Raphael only; Default and
+    # Hyperactive Robot use their persona-owned motion/palette.
+    "overlay_ring_speed_dps": 10.0,
+    "overlay_inner_speed_dps": -3.5,
+    "overlay_contrast_width": 2.0,
     "overlay_animation_enabled": True,
     "overlay_enter_seconds": 0.48,
     "overlay_exit_seconds": 0.34,
@@ -435,6 +441,8 @@ def load_settings():
         stock_refine = {
             "speech_rate": (175, DEFAULTS["speech_rate"]),
             "speech_gain_db": (5.0, DEFAULTS["speech_gain_db"]),
+            "overlay_ring_speed_dps": (11.0, DEFAULTS["overlay_ring_speed_dps"]),
+            "overlay_inner_speed_dps": (-4.0, DEFAULTS["overlay_inner_speed_dps"]),
             "overlay_pulse_gain": (2.1, DEFAULTS["overlay_pulse_gain"]),
             "overlay_enter_seconds": (0.55, DEFAULTS["overlay_enter_seconds"]),
             "overlay_exit_seconds": (0.42, DEFAULTS["overlay_exit_seconds"]),
@@ -450,6 +458,54 @@ def load_settings():
                 pass
         if migrated:
             PERSISTENCE_MIGRATION.append("v4.45 refined stock tuning: " + ", ".join(migrated))
+
+        # Early private v4.50 persona-cleanup builds mistakenly dropped three
+        # Raphael renderer tuning keys. Recover them from preserved local backups
+        # when the current settings file no longer contains them.
+        raphael_visual_keys = (
+            "overlay_ring_speed_dps",
+            "overlay_inner_speed_dps",
+            "overlay_contrast_width",
+        )
+        recovery_sources = []
+        for recovery_path in (
+            CONFIG_BACKUP_PATH,
+            DATA_DIR / "settings.pre-profile-retirement.json",
+        ):
+            try:
+                if recovery_path.is_file():
+                    candidate = json.loads(recovery_path.read_text(encoding="utf-8"))
+                    if isinstance(candidate, dict):
+                        recovery_sources.append((recovery_path.name, candidate))
+            except Exception:
+                pass
+        recovered_visual = []
+        for key in raphael_visual_keys:
+            if key in loaded:
+                continue
+            for source_name, source_data in recovery_sources:
+                if key not in source_data:
+                    continue
+                value = source_data[key]
+                try:
+                    # Preserve the public v4.45 stock refinement while retaining
+                    # genuinely customized owner values exactly.
+                    if key == "overlay_ring_speed_dps" and float(value) == 11.0:
+                        value = DEFAULTS[key]
+                    elif key == "overlay_inner_speed_dps" and float(value) == -4.0:
+                        value = DEFAULTS[key]
+                    elif key == "overlay_contrast_width":
+                        value = max(1.0, min(6.0, float(value)))
+                    data[key] = value
+                    recovered_visual.append(f"{key} from {source_name}")
+                    break
+                except Exception:
+                    continue
+        if recovered_visual:
+            PERSISTENCE_MIGRATION.append(
+                "restored Raphael visual tuning: " + ", ".join(recovered_visual)
+            )
+
         if "assistant_persona" not in loaded:
             # Pre-persona Raphael installs retain the established Raphael voice/style.
             data["assistant_persona"] = "raphael"
@@ -1241,7 +1297,7 @@ class PersonaOverlay:
         extent = (360.0 / segments) * coverage
         step = 360.0 / segments
         box = (cx-radius, cy-radius, cx+radius, cy+radius)
-        contrast = 2
+        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
         for i in range(segments):
             start = angle + i*step
             # Dark navy under-stroke keeps the luminous geometry readable over bright/busy footage.
@@ -1265,7 +1321,7 @@ class PersonaOverlay:
         reveal = max(0.0, min(1.0, float(reveal)))
         radius = size * 0.34 * scale
         phase = (math.sin(now * 2.2) + 1.0) / 2.0
-        contrast = 2
+        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
 
         # Processing is deliberately dimmer than speaking, but has enough contrast
         # to remain visible while the app is collecting a burst of gifts.
@@ -1316,7 +1372,7 @@ class PersonaOverlay:
         scale = max(0.05, float(scale))
         reveal = max(0.0, min(1.0, float(reveal)))
         radius = size * 0.405 * scale
-        contrast = 2
+        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
 
         def outlined_oval(rr, color, width):
             self.canvas.create_oval(cx-rr, cy-rr, cx+rr, cy+rr,
@@ -1415,7 +1471,7 @@ class PersonaOverlay:
         cx = cy = size / 2
         scale = max(0.05, float(scale))
         reveal = max(0.0, min(1.0, float(reveal)))
-        contrast = 2
+        contrast = max(1, int(round(float(self.settings.get("overlay_contrast_width", 2.0)))))
 
         # Processing uses a tighter circle. It expands into the full speaking seal.
         radius = size * (0.34 + 0.065*b) * scale
@@ -1598,8 +1654,13 @@ class PersonaOverlay:
 
             active_state = self.draw_state
             if active_state in ("processing", "speaking"):
-                motion = visual_motion(self.visual_persona)
-                base_speed = float(motion.get("outer_speed", 10.0))
+                if self.visual_persona == "raphael":
+                    base_speed = float(self.settings.get("overlay_ring_speed_dps", 10.0))
+                    inner_base = float(self.settings.get("overlay_inner_speed_dps", -3.5))
+                else:
+                    motion = visual_motion(self.visual_persona)
+                    base_speed = float(motion.get("outer_speed", 10.0))
+                    inner_base = float(motion.get("inner_speed", -3.5))
                 if transition_active and self.state_transition_from == "processing" and self.state_transition_to == "speaking":
                     speed_factor = 0.42 + (1.0 - 0.42) * self.state_transition_blend
                 elif transition_active and self.state_transition_from == "speaking" and self.state_transition_to == "processing":
@@ -1611,7 +1672,6 @@ class PersonaOverlay:
                     speed *= 1.75
                 self.angle = (self.angle + speed * dt) % 360.0
 
-                inner_base = float(motion.get("inner_speed", -3.5))
                 inner_factor = 0.62 + 0.38 * speed_factor
                 self.inner_angle = (self.inner_angle + inner_base * inner_factor * dt) % 360.0
 
