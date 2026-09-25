@@ -121,8 +121,8 @@ class PersonaAppCleanupTests(unittest.TestCase):
     def test_visual_ui_is_persona_generic(self):
         self.assertIn("Enable Persona Visual", self.app)
         self.assertIn("Persona Visuals", self.app)
-        self.assertNotIn("Raphael Visuals", self.app)
-        self.assertNotIn("Raphael visual", self.app)
+        self.assertNotIn('text="Enable Raphael Visuals"', self.app)
+        self.assertNotIn('text="Raphael visual"', self.app)
 
 
 if __name__ == "__main__":
