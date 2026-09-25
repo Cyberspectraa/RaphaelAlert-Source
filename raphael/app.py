@@ -39,7 +39,7 @@ from personas import (
     voice_effects, visual_motion, diagnostic_line,
     compose_follow as compose_persona_follow,
     compose_gift as compose_persona_gift,
-    compose_moderator_join, compose_tail as compose_persona_tail,
+    compose_moderator_join,
 )
 from ui_themes import UI_THEMES, ui_palette
 
@@ -704,24 +704,6 @@ def compose_gift_batch(settings, batch):
         "gifts",
         expression=expression,
         total=len(names),
-    )
-
-def default_tail(event_name, gift="", count=1):
-    if event_name == "follow":
-        return "has followed the stream. Welcome."
-    if count <= 1:
-        article = "an" if gift[:1].lower() in "aeiou" else "a"
-        return f"has sent {article} {gift}. Thank you."
-    return f"has sent {count} {gift}. Thank you."
-
-
-def compose_notice(settings, user, tail):
-    """Wrap a trusted deterministic event clause in the active persona cadence."""
-    return compose_persona_tail(
-        normalize_persona(settings),
-        speakable_username(user, settings),
-        str(tail or "").strip(),
-        persona_expression(settings),
     )
 
 def personality_preview_samples(settings):
@@ -2510,40 +2492,9 @@ class WindowsSpeech:
                 pass
             self.jobs.task_done()
 
-class PersonaResponseEngine:
-    """Rules-only helper for deterministic event clauses.
-
-    Persona identity is applied by the composition layer. This helper has no
-    model client, prompt, network request or free-form text generation.
-    """
-    def __init__(self, settings, log: AppLog):
-        self.settings = settings
-        self.log = log
-        self.started_at = time.time()
-        self.alert_template_requests = 0
-
-    def update(self, settings):
-        self.settings = settings
-
-    def close(self):
-        return True
-
-    def activity_snapshot(self):
-        return {
-            "engine": "deterministic",
-            "alert_template_requests": self.alert_template_requests,
-        }
-
-    def generate_tail(self, event_name, data):
-        self.alert_template_requests += 1
-        user, gift, count = parse_event(event_name, data)
-        return user, default_tail(event_name, gift, count)
-
-
 class EventPipeline:
-    def __init__(self, settings, response_engine, speech, audio, log, state_cb):
+    def __init__(self, settings, speech, audio, log, state_cb):
         self.settings = settings
-        self.response_engine = response_engine
         self.speech = speech
         self.audio = audio
         self.log = log
@@ -2613,7 +2564,6 @@ class EventPipeline:
                 self.jobs.maxsize = new_limit
                 self.jobs.not_full.notify_all()
             self.log.info(f"Event queue capacity updated | from={old_limit} | to={new_limit} | queued={self.jobs.qsize()}", gui=False)
-        self.response_engine.update(settings)
         self.speech.update(settings)
         self.audio.update(settings)
         with self.gift_cv:
@@ -3265,12 +3215,20 @@ class EventPipeline:
                         if not is_test_event:
                             self.session_follows += 1
                     else:
+                        spoken_user = speakable_username(user, self.settings)
+                        gift_phrase = plural_gift_name(gift, count)
+                        spoken = compose_persona_gift(
+                            normalize_persona(self.settings),
+                            [spoken_user],
+                            gift_phrase,
+                            expression=persona_expression(self.settings),
+                            total=1,
+                        )
                         if diagnostic_event:
-                            tail = default_tail(event_name, gift, count)
-                            self.log.info(f"Diagnostic event wording | event={event_name!r} | tail={tail!r}", gui=False)
-                        else:
-                            user, tail = self.response_engine.generate_tail(event_name, data)
-                        spoken = compose_notice(self.settings, user, tail)
+                            self.log.info(
+                                f"Diagnostic event wording | event={event_name!r} | text={spoken!r}",
+                                gui=False,
+                            )
                         self._speak(spoken, event_name, track_activity=not (diagnostic_event or is_test_event))
                 if diagnostic_event:
                     if isinstance(diagnostic_result, dict):
@@ -3610,9 +3568,8 @@ class RaphaelApp:
             self.overlay.settings = self.settings
             self.log.info("Background launch | visual_surface=offscreen | saved_visual_position=preserved", gui=False)
         self.audio.set_voice_level_callback(self.overlay.set_voice_level)
-        self.response_engine = PersonaResponseEngine(self.settings, self.log)
         self.speech = WindowsSpeech(self.settings, self.audio, self.log, self.set_state)
-        self.pipeline = EventPipeline(self.settings, self.response_engine, self.speech, self.audio, self.log, self.set_state)
+        self.pipeline = EventPipeline(self.settings, self.speech, self.audio, self.log, self.set_state)
         self.tikfinity = Tikfinity(self.settings, self.pipeline.enqueue, self.log, self.set_connection, self.on_viewer_count)
         self.twitch = None  # Optional: Twitch must never prevent TikFinity startup.
         self._initialize_twitch()
@@ -4262,7 +4219,6 @@ class RaphaelApp:
         self.diag_test_buttons = []
         diagnostic_actions = (
             ("Test Privacy Boundary", self.test_privacy_diagnostic),
-            ("Test Response Engine Safety", self.test_response_engine_diagnostic),
             ("Test Background Runtime", self.test_background_runtime_diagnostic),
             ("Test Always-On Stability", self.test_always_on_stability_diagnostic),
             ("Test Personality", self.test_personality_diagnostic),
@@ -4293,7 +4249,6 @@ class RaphaelApp:
         test_rows = (
             ("application", "Application / storage"),
             ("privacy", "Privacy boundary"),
-            ("response_engine", "Response engine safety"),
             ("background", "Tray / Windows auto-start"),
             ("always_on", "Reconnect / overload stability"),
             ("personality", "Deterministic response style"),
@@ -5938,36 +5893,17 @@ class RaphaelApp:
     # ------------------------------------------------------------------
     # v4.45.0 stream-only deterministic diagnostic surface.
     # ------------------------------------------------------------------
-    def _diag_test_response_engine(self):
-        failures = []
-        if "generative_ai_enabled" in self.settings:
-            failures.append("retired generative_ai_enabled setting is still present")
-        legacy_model_keys = [k for k in self.settings if k.startswith("ollama_") or k in {
-            "temperature", "ai_live_http_timeout_seconds", "ai_diagnostic_timeout_seconds",
-            "ai_failure_threshold", "ai_circuit_cooldown_seconds", "ai_cli_fallback_enabled",
-            }]
-        if legacy_model_keys:
-            failures.append("legacy model settings still active: " + ", ".join(sorted(legacy_model_keys)))
-        if not isinstance(self.response_engine, PersonaResponseEngine):
-            failures.append(f"unexpected response engine: {type(self.response_engine).__name__}")
-        requirements = ""
-        try:
-            requirements = (BASE / "requirements.txt").read_text(encoding="utf-8", errors="replace").casefold()
-        except Exception:
-            pass
-        if "requests" in requirements or "beautifulsoup" in requirements:
-            failures.append("HTTP/HTML generative-research dependencies remain in requirements")
-        if (BASE / "config" / "master_prompt.txt").exists() or (BASE / "data" / "master_prompt.txt").exists():
-            failures.append("generative prompt seed is still shipped in this build")
-        user, tail = self.response_engine.generate_tail("gift", {"nickname":"Boundary Viewer", "giftName":"Rose", "repeatCount":1})
-        if user != "Boundary Viewer" or "Rose" not in tail:
-            failures.append("deterministic gift template did not resolve correctly")
-        if failures:
-            return "FAIL", "; ".join(failures[:8])
-        return "PASS", "generative AI runtime absent • no model endpoint/settings • no prompt seed • deterministic alert templates only"
-
     def _diag_test_privacy_boundary(self):
         failures = []
+        retired_model_keys = [
+            k for k in self.settings
+            if k == "generative_ai_enabled" or k.startswith("ollama_") or k in {
+                "temperature", "ai_live_http_timeout_seconds", "ai_diagnostic_timeout_seconds",
+                "ai_failure_threshold", "ai_circuit_cooldown_seconds", "ai_cli_fallback_enabled",
+            }
+        ]
+        if retired_model_keys:
+            failures.append("retired model settings remain active: " + ", ".join(sorted(retired_model_keys)))
         if hasattr(self, "discord"):
             failures.append("Discord runtime object exists")
         if any(str(k).startswith("discord_") for k in self.settings):
@@ -6023,7 +5959,7 @@ class RaphaelApp:
         return "PASS", ("stream-only runtime boundary checks passed • no retired subsystem settings or loaded modules • packaged Python source intentionally absent" if frozen else "stream-only source and runtime boundary checks passed • no retired subsystem settings • legacy local files left untouched")
 
     def _diag_build_report(self, run_id, run_kind, started_wall, finished_wall):
-        order = ("application", "privacy", "response_engine", "background", "always_on", "personality", "username", "safety", "runtime", "startup", "bridge", "audio", "voice", "tts_resilience", "visual", "event", "queue")
+        order = ("application", "privacy", "background", "always_on", "personality", "username", "safety", "runtime", "startup", "bridge", "audio", "voice", "tts_resilience", "visual", "event", "queue")
         lines = [
             "RAPHAEL SYSTEM DIAGNOSTIC", "=" * 72,
             f"Run ID: {run_id}", f"Run type: {run_kind}", f"Application: {APP_NAME} v{VERSION}",
@@ -6086,13 +6022,6 @@ class RaphaelApp:
                       f"Last error: {safe_text(l.get('last_error') or '',300) or 'none'}", f"Session error count: {l.get('error_count',0)}"]
         except Exception as exc: lines += ["", "STREAM RUNTIME SNAPSHOT", "-"*72, f"Snapshot failed: {exc!r}"]
         try:
-            engine = self.response_engine.activity_snapshot()
-            lines += ["", "DETERMINISTIC ALERT ENGINE", "-"*72,
-                      f"Engine: {engine.get('engine','deterministic')}",
-                      "Model/LLM client: absent",
-                      f"Alert template resolutions: {engine.get('alert_template_requests',0)}"]
-        except Exception as exc: lines += ["", "DETERMINISTIC ALERT ENGINE", "-"*72, f"Snapshot failed: {exc!r}"]
-        try:
             b = self.tikfinity.activity_snapshot(); e = self.pipeline.event_stats_snapshot()
             lines += ["", "TIKFINITY BRIDGE SNAPSHOT", "-"*72, f"Configured URL: {b.get('url')}", f"Connection state: {self.connection_state}",
                       f"Worker alive: {b.get('thread_alive')}", f"Messages received: {b.get('messages_received',0)}",
@@ -6114,8 +6043,8 @@ class RaphaelApp:
         self._diagnostic_running = True; self._diagnostic_results = {}
         self._diagnostic_run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
         run_id = self._diagnostic_run_id; selected = tuple(selected)
-        labels = {"application":"Application", "privacy":"Privacy Boundary", "response_engine":"Response Engine Safety", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Deterministic Style", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Startup Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
-        functions = {"application":self._diag_test_application, "privacy":self._diag_test_privacy_boundary, "response_engine":self._diag_test_response_engine, "background":self._diag_test_background_runtime, "always_on":self._diag_test_always_on_stability, "personality":self._diag_test_personality, "username":self._diag_test_username_speech, "safety":self._diag_test_event_safety, "runtime":self._diag_test_runtime, "startup":self._diag_test_startup_readiness, "bridge":self._diag_test_stream_bridge, "audio":self._diag_test_audio, "voice":self._diag_test_voice, "tts_resilience":self._diag_test_tts_resilience, "visual":self._diag_test_visual, "event":self._diag_test_event, "queue":self._diag_test_queue}
+        labels = {"application":"Application", "privacy":"Privacy Boundary", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Deterministic Style", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Startup Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
+        functions = {"application":self._diag_test_application, "privacy":self._diag_test_privacy_boundary, "background":self._diag_test_background_runtime, "always_on":self._diag_test_always_on_stability, "personality":self._diag_test_personality, "username":self._diag_test_username_speech, "safety":self._diag_test_event_safety, "runtime":self._diag_test_runtime, "startup":self._diag_test_startup_readiness, "bridge":self._diag_test_stream_bridge, "audio":self._diag_test_audio, "voice":self._diag_test_voice, "tts_resilience":self._diag_test_tts_resilience, "visual":self._diag_test_visual, "event":self._diag_test_event, "queue":self._diag_test_queue}
         safe_selected = tuple(k for k in selected if k in functions)
         for key in labels:
             self._diag_set_ui_result(key, "QUEUED" if key in safe_selected else "NOT RUN", "")
@@ -6162,10 +6091,9 @@ class RaphaelApp:
             self.log.warning(f"Diagnostic completion UI warning | error={exc!r}", gui=False)
 
     def test_all(self):
-        self._start_diagnostic(("application", "privacy", "response_engine", "background", "always_on", "personality", "username", "safety", "runtime", "startup", "bridge", "audio", "voice", "tts_resilience", "visual", "event", "queue"), "TEST ALL")
+        self._start_diagnostic(("application", "privacy", "background", "always_on", "personality", "username", "safety", "runtime", "startup", "bridge", "audio", "voice", "tts_resilience", "visual", "event", "queue"), "TEST ALL")
 
     def test_privacy_diagnostic(self): self._start_diagnostic(("privacy",), "STREAM-ONLY PRIVACY TEST")
-    def test_response_engine_diagnostic(self): self._start_diagnostic(("response_engine",), "RESPONSE ENGINE SAFETY TEST")
 
     def close(self):
         if not self._force_exit and os.name == "nt" and self.settings.get("close_to_tray", True) and self.settings.get("tray_enabled", True):
@@ -6186,8 +6114,6 @@ class RaphaelApp:
         except Exception as exc:
             self.log.error(f"Exit auto-save failure | error={exc!r}", exc_info=True)
         try: self.tray.stop()
-        except Exception: pass
-        try: self.response_engine.close()
         except Exception: pass
         self.tikfinity.close(); self.overlay.close(); self.root.destroy()
 
