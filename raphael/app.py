@@ -1283,9 +1283,9 @@ class PersonaOverlay:
 
     def _draw_processing(self, size, now, scale=1.0, reveal=1.0):
         import math
-        if self._draw_persona_or_fallback(size, state="processing", now=now, scale=scale, reveal=reveal, speaking_mix=0.0):
-            return
         if not self.settings.get("overlay_processing_glow", True):
+            return
+        if self._draw_persona_or_fallback(size, state="processing", now=now, scale=scale, reveal=reveal, speaking_mix=0.0):
             return
         cx = cy = size / 2
         scale = max(0.05, float(scale))
@@ -1295,7 +1295,7 @@ class PersonaOverlay:
         contrast = 2
 
         # Processing is deliberately dimmer than speaking, but has enough contrast
-        # to remain visible while Raphael is collecting a burst of gifts.
+        # to remain visible while the app is collecting a burst of gifts.
         for rr, col, width in [
             (radius, "#62DCEB", 2),
             (radius*0.88, "#4FA8C4", 1),
@@ -2576,7 +2576,7 @@ class EventPipeline:
 
         # Gift burst aggregation. TikTok streak gifts update repeatCount repeatedly and
         # finish with repeatEnd; we keep only the final streak count and wait for a
-        # short quiet period before Raphael speaks once for the whole burst.
+        # short quiet period before the active persona speaks once for the whole burst.
         self.gift_cv = threading.Condition()
         self.gift_people = {}
         self.gift_started_at = None
@@ -2588,7 +2588,7 @@ class EventPipeline:
         self.gift_streak_carry = {}
 
         # Follow aggregation is preset-aware. Quiet streams are almost immediate;
-        # busy streams collect a short burst so Raphael does not speak over herself.
+        # busy streams collect a short burst so the active persona does not speak over itself.
         self.follow_cv = threading.Condition()
         self.follow_people = {}
         self.follow_started_at = None
@@ -2853,7 +2853,7 @@ class EventPipeline:
                     )
                     max_reached = since_start >= max_wait
                     quiet_reached = since_last >= quiet
-                    # If TikTok explicitly says a streak is still open, keep Raphael in
+                    # If TikTok explicitly says a streak is still open, keep the persona in
                     # processing until repeatEnd arrives (or the safety max is reached).
                     if max_reached or (quiet_reached and open_streaks == 0):
                         if max_reached and open_streaks:
@@ -4600,7 +4600,7 @@ class RaphaelApp:
         self._draw_dashboard_core()
         if hasattr(self, "footer_var"):
             self.footer_var.set(
-                f"Profile: {self.settings.get('stream_profile', 'Normal')}"
+                f"Preset: {self.settings.get('stream_profile', 'Normal')}"
                 + (" • AUTO" if action_allowed(self.settings, "auto_profile") else "")
                 + (f" • {self.viewer_count} viewers" if self.viewer_count is not None else "")
                 + f" • {readiness}"
@@ -4941,7 +4941,7 @@ class RaphaelApp:
                 f"Persona: {persona_label(updated)}  •  Stream preset: "
                 f"{updated.get('stream_profile', 'Normal')}  •  Ctrl+S Save"
             )
-            self.pipeline.update(updated); self.tikfinity.update(updated); self.overlay.apply_settings(updated); self.ai.update(updated)
+            self.pipeline.update(updated); self.tikfinity.update(updated); self.overlay.apply_settings(updated)
             if not self._force_exit:
                 if updated.get("tray_enabled", True): self.tray.start()
                 else: self.tray.stop()
@@ -5260,9 +5260,11 @@ class RaphaelApp:
         if " 1 " in (" " + samples.get("Single gift", "") + " "):
             failures.append("Single gift: raw quantity 1 spoken")
         if mode == "Characterful":
-            joined = " ".join(samples.values()).lower()
-            if not any(marker in joined for marker in ("sound decision", "presence has been registered", "contribution acknowledged")):
-                failures.append("Characterful mode: no restrained analytical marker present")
+            balanced_probe = dict(self.settings)
+            balanced_probe["persona_expression"] = "Balanced"
+            balanced_samples = dict(personality_preview_samples(balanced_probe))
+            if samples == balanced_samples:
+                failures.append("Characterful expression did not change the active persona wording")
 
         # Verify persona identity is real behaviour, not a label over identical text.
         comparison = {}
