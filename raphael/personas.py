@@ -1,28 +1,58 @@
 """Deterministic assistant personas for Raphael Alert.
 
-User profiles own settings/account isolation. Assistant personas are only the
-spoken identity layered on top of a user profile.
+A persona owns its spoken identity, preferred Windows voice, voice processing
+preset, motion profile and capture visual. User controls stay limited to useful
+cross-persona tuning such as base pace, volume and expression level.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 
 
+PERSONA_EXPRESSIONS = ("Precise", "Balanced", "Characterful")
+
 PERSONAS = {
     "default": {
         "label": "Default",
+        "description": "Neutral stream announcer with clean wording and a minimal responsive visual.",
         "voice_preferences": (),
         "pace_offset": 0,
+        "visual_profile": "clean_orb",
+        "visual_motion": {"outer_speed": 7.0, "inner_speed": -2.0},
+        "voice_effects": {
+            "echo_enabled": False,
+            "echo_delay_ms": 0,
+            "echo_mix": 0.0,
+            "echo_decay": 0.0,
+        },
     },
     "raphael": {
         "label": "Raphael",
+        "description": "Calm, precise and formal with the classic cyan/amber seal visual.",
         "voice_preferences": ("jenny", "aria", "zira", "hazel"),
-        "pace_offset": 0,
+        "pace_offset": -4,
+        "visual_profile": "raphael_seal",
+        "visual_motion": {"outer_speed": 10.0, "inner_speed": -3.5},
+        "voice_effects": {
+            "echo_enabled": True,
+            "echo_delay_ms": 48,
+            "echo_mix": 0.045,
+            "echo_decay": 0.07,
+        },
     },
     "hyperactive_robot": {
         "label": "Hyperactive Robot",
+        "description": "Fast, excitable robot banter with an angular amber HUD visual.",
         "voice_preferences": ("david", "mark", "guy", "george", "richard"),
         "pace_offset": 24,
+        "visual_profile": "robot_hud",
+        "visual_motion": {"outer_speed": 28.0, "inner_speed": -16.0},
+        "voice_effects": {
+            "echo_enabled": True,
+            "echo_delay_ms": 24,
+            "echo_mix": 0.12,
+            "echo_decay": 0.20,
+        },
     },
 }
 
@@ -32,9 +62,8 @@ _LABEL_TO_ID = {row["label"].casefold(): key for key, row in PERSONAS.items()}
 def normalize_persona(value) -> str:
     """Return a supported persona id.
 
-    Missing/unknown values deliberately fall back to Raphael so pre-persona
-    settings preserve the application's historical spoken behaviour. Fresh
-    profiles explicitly persist the default persona through normal settings.
+    Missing/unknown values fall back to Raphael so upgrades from pre-persona
+    public builds preserve the established voice instead of silently changing it.
     """
     if isinstance(value, Mapping):
         value = value.get("assistant_persona")
@@ -44,6 +73,10 @@ def normalize_persona(value) -> str:
 
 def persona_label(value) -> str:
     return PERSONAS[normalize_persona(value)]["label"]
+
+
+def persona_description(value) -> str:
+    return str(PERSONAS[normalize_persona(value)]["description"])
 
 
 def persona_choices() -> tuple[str, ...]:
@@ -62,9 +95,32 @@ def pace_offset(value) -> int:
     return int(PERSONAS[normalize_persona(value)]["pace_offset"])
 
 
-def _mode(value: str) -> str:
-    shown = str(value or "Balanced").strip().title()
-    return shown if shown in {"Precise", "Balanced", "Characterful"} else "Balanced"
+def persona_visual_profile(value) -> str:
+    return str(PERSONAS[normalize_persona(value)]["visual_profile"])
+
+
+def visual_motion(value) -> dict:
+    return dict(PERSONAS[normalize_persona(value)]["visual_motion"])
+
+
+def voice_effects(value) -> dict:
+    return dict(PERSONAS[normalize_persona(value)]["voice_effects"])
+
+
+def persona_expression(value) -> str:
+    """Return the shared persona-expression level.
+
+    The old private/public setting name is accepted only as a migration input.
+    New saves use persona_expression.
+    """
+    if isinstance(value, Mapping):
+        raw = value.get("persona_expression")
+        if raw is None:
+            raw = value.get("raphael_personality_mode")
+    else:
+        raw = value
+    shown = str(raw or "Balanced").strip().title()
+    return shown if shown in PERSONA_EXPRESSIONS else "Balanced"
 
 
 def _join(items) -> str:
@@ -78,9 +134,9 @@ def _join(items) -> str:
     return ", ".join(values[:-1]) + f", and {values[-1]}"
 
 
-def compose_follow(persona, names, *, mode="Balanced", notice=True, formal=True, total=None) -> str:
+def compose_follow(persona, names, *, expression="Balanced", total=None, **_legacy) -> str:
     persona = normalize_persona(persona)
-    mode = _mode(mode)
+    expression = persona_expression(expression)
     names = [str(x).strip() for x in names if str(x).strip()]
     total = max(len(names), int(total or len(names) or 0))
     if total <= 0:
@@ -88,61 +144,47 @@ def compose_follow(persona, names, *, mode="Balanced", notice=True, formal=True,
 
     if persona == "default":
         if total == 1 and names:
-            line = f"{names[0]} followed the stream."
-            return line if mode == "Precise" else line + " Welcome!"
+            if expression == "Precise":
+                return f"{names[0]} followed the stream."
+            if expression == "Characterful":
+                return f"{names[0]} followed the stream. Welcome, {names[0]}!"
+            return f"{names[0]} followed the stream. Welcome!"
         subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} people"
-        line = f"{subject} followed the stream."
-        return line if mode == "Precise" else line + " Welcome!"
+        return f"{subject} followed the stream." if expression == "Precise" else f"{subject} followed the stream. Welcome!"
 
     if persona == "hyperactive_robot":
         if total == 1 and names:
             user = names[0]
-            if mode == "Precise":
-                return f"{user} followed the stream. Woo!"
-            if mode == "Characterful":
-                return (
-                    f"Hey, {user}! New follower detected! Welcome aboard! "
-                    "My popularity sensors are having a fantastic day."
-                )
+            if expression == "Precise":
+                return f"Follower detected: {user}."
+            if expression == "Characterful":
+                return f"Hey, {user}! New follower detected! Welcome aboard! My popularity sensors are having a fantastic day."
             return f"Hey, {user}! New follower detected! Welcome aboard!"
         subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} new people"
-        if mode == "Precise":
-            return f"{subject} followed the stream. Woo!"
-        if mode == "Characterful":
+        if expression == "Precise":
+            return f"Follower burst detected: {subject}."
+        if expression == "Characterful":
             return f"Incoming followers! {subject} just joined us. Welcome aboard! The sensors are going wild."
         return f"Incoming followers! {subject} just joined us. Welcome aboard!"
 
-    prefix = "Notice. " if notice else ""
     if total == 1 and names:
         user = names[0]
-        subject = f"The individual known as {user}" if formal else user
-        line = f"{prefix}{subject} has followed the stream."
-        if mode == "Precise":
-            return line
-        if mode == "Characterful":
-            return line + " Welcome. A sound decision."
-        return line + " Welcome."
+        if expression == "Precise":
+            return f"Notice. {user} followed the stream."
+        if expression == "Characterful":
+            return f"Notice. The individual known as {user} has followed the stream. Welcome. A sound decision."
+        return f"Notice. {user} has followed the stream. Welcome."
     subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} individuals"
-    line = f"{prefix}{subject} have followed the stream."
-    if mode == "Precise":
-        return line
-    if mode == "Characterful":
-        return line + " Welcome. Your presence has been registered."
-    return line + " Welcome."
+    if expression == "Precise":
+        return f"Notice. {subject} followed the stream."
+    if expression == "Characterful":
+        return f"Notice. {subject} have followed the stream. Welcome. Your presence has been registered."
+    return f"Notice. {subject} have followed the stream. Welcome."
 
 
-def compose_gift(
-    persona,
-    names,
-    gifts_text,
-    *,
-    mode="Balanced",
-    notice=True,
-    formal=True,
-    total=None,
-) -> str:
+def compose_gift(persona, names, gifts_text, *, expression="Balanced", total=None, **_legacy) -> str:
     persona = normalize_persona(persona)
-    mode = _mode(mode)
+    expression = persona_expression(expression)
     names = [str(x).strip() for x in names if str(x).strip()]
     total = max(len(names), int(total or len(names) or 0))
     gifts_text = str(gifts_text or "a gift").strip()
@@ -150,64 +192,80 @@ def compose_gift(
     if persona == "default":
         if total <= 1 and names:
             line = f"{names[0]} sent {gifts_text}."
-            return line if mode == "Precise" else line + " Thank you!"
+            return line if expression == "Precise" else line + " Thank you!"
         subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} viewers"
         line = f"Gifts came in from {subject}."
-        return line if mode == "Precise" else line + " Thank you all!"
+        return line if expression == "Precise" else line + " Thank you all!"
 
     if persona == "hyperactive_robot":
         if total <= 1 and names:
             user = names[0]
-            if mode == "Precise":
-                return f"{user} sent {gifts_text}. Thanks!"
-            if mode == "Characterful":
-                return (
-                    f"Whoa! {user} sent {gifts_text}! Thank you! "
-                    "My gratitude circuits are officially overloaded."
-                )
+            if expression == "Precise":
+                return f"Gift detected: {user} sent {gifts_text}."
+            if expression == "Characterful":
+                return f"Whoa! {user} sent {gifts_text}! Thank you! My gratitude circuits are officially overloaded."
             return f"Whoa! {user} sent {gifts_text}! Thank you!"
         subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} generous viewers"
-        if mode == "Precise":
-            return f"Gifts received from {subject}. Thanks!"
-        if mode == "Characterful":
+        if expression == "Precise":
+            return f"Gift burst detected from {subject}."
+        if expression == "Characterful":
             return f"Gift storm! Gifts came in from {subject}! Thank you all! My circuits approve."
         return f"Gift storm! Gifts came in from {subject}! Thank you all!"
 
-    prefix = "Notice. " if notice else ""
     if total <= 1 and names:
         user = names[0]
-        subject = f"The individual known as {user}" if formal else user
-        line = f"{prefix}{subject} has sent {gifts_text}."
-        if mode == "Precise":
-            return line
-        if mode == "Characterful":
+        if expression == "Precise":
+            return f"Notice. {user} sent {gifts_text}."
+        subject = f"The individual known as {user}" if expression == "Characterful" else user
+        line = f"Notice. {subject} has sent {gifts_text}."
+        if expression == "Characterful":
             return line + " Contribution acknowledged. Thank you."
         return line + " Thank you."
     subject = _join(names) if names and len(names) == total and total <= 4 else f"{total} individuals"
-    line = f"{prefix}Gifts have been received from {subject}."
-    if mode == "Precise":
+    line = f"Notice. Gifts have been received from {subject}."
+    if expression == "Precise":
         return line
-    if mode == "Characterful":
+    if expression == "Characterful":
         return line + " Contributions acknowledged. Thank you all."
     return line + " Thank you all."
 
 
-def compose_moderator_join(persona, user, mode="Balanced", *, notice=True) -> str:
+def compose_moderator_join(persona, user, expression="Balanced", **_legacy) -> str:
     persona = normalize_persona(persona)
-    mode = _mode(mode)
+    expression = persona_expression(expression)
     user = str(user or "Moderator").strip() or "Moderator"
     if persona == "default":
-        line = f"Moderator {user} joined the stream."
-        return line if mode == "Precise" else line + " Welcome."
+        return f"Moderator {user} joined the stream." + ("" if expression == "Precise" else " Welcome.")
     if persona == "hyperactive_robot":
-        if mode == "Precise":
-            return f"Moderator {user} joined the stream."
-        if mode == "Characterful":
+        if expression == "Precise":
+            return f"Moderator detected: {user}."
+        if expression == "Characterful":
             return f"Security bot detected! Moderator {user} just joined. Everybody act natural."
         return f"Security bot detected! Moderator {user} just joined."
-    prefix = "Notice. " if notice else ""
-    line = f"{prefix}Moderator {user} has joined the stream."
-    return line + (" Authority confirmed." if mode == "Characterful" else "")
+    if expression == "Precise":
+        return f"Notice. Moderator {user} joined the stream."
+    if expression == "Characterful":
+        return f"Notice. Moderator {user} has joined the stream. Authority confirmed."
+    return f"Notice. Moderator {user} has joined the stream."
+
+
+def compose_tail(persona, user, tail, expression="Balanced") -> str:
+    """Wrap a trusted deterministic event clause in the active persona cadence."""
+    persona = normalize_persona(persona)
+    expression = persona_expression(expression)
+    user = str(user or "Viewer").strip() or "Viewer"
+    tail = str(tail or "").strip()
+    if persona == "default":
+        return f"{user} {tail}".strip()
+    if persona == "hyperactive_robot":
+        robot_tail = tail
+        if robot_tail.lower().startswith("has "):
+            robot_tail = robot_tail[4:]
+            return f"Hey, {user}! You {robot_tail}".strip()
+        return f"Hey, {user}! {robot_tail}".strip()
+    if expression == "Characterful":
+        return f"Notice. The individual known as {user} {tail}".strip()
+    return f"Notice. {user} {tail}".strip()
 
 
 def compose_twitch_persona(
@@ -217,11 +275,11 @@ def compose_twitch_persona(
     *,
     count=1,
     reward_title="",
-    mode="Balanced",
-    notice=True,
+    expression="Balanced",
+    **_legacy,
 ) -> str:
     persona = normalize_persona(persona)
-    mode = _mode(mode)
+    expression = persona_expression(expression)
     user = str(user or "Viewer").strip() or "Viewer"
     count = max(1, int(count or 1))
     title = str(reward_title or "a channel point reward").strip() or "a channel point reward"
@@ -256,7 +314,6 @@ def compose_twitch_persona(
             return f"{user} cheered {count} Bits on Twitch. Thank you!"
         return f"{user} redeemed {title} on Twitch."
 
-    prefix = "Notice. " if notice else ""
     if category == "follow":
         tail = f"Twitch follow from {user}."
     elif category == "subscription":
@@ -269,4 +326,15 @@ def compose_twitch_persona(
         tail = f"{user} cheered {count} Bits on Twitch."
     else:
         tail = f"{user} redeemed {title} on Twitch."
-    return prefix + tail
+    if expression == "Characterful" and category in {"subscription", "gift_subscription", "cheer"}:
+        tail += " Contribution acknowledged."
+    return "Notice. " + tail
+
+
+def diagnostic_line(persona) -> str:
+    persona = normalize_persona(persona)
+    if persona == "default":
+        return "Speech system test successful."
+    if persona == "hyperactive_robot":
+        return "Voice systems online! Test successful! Woo!"
+    return "Notice. Speech system test successful."
