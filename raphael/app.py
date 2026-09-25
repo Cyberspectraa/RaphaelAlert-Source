@@ -2044,7 +2044,7 @@ class AudioRouter:
             self._stop_requested = False
         level_stop = threading.Event()
         level_thread = None
-        if description == "raphael_voice" and self.voice_level_cb is not None:
+        if description in ("raphael_voice", "persona_voice") and self.voice_level_cb is not None:
             level_thread = threading.Thread(
                 target=self._monitor_voice_levels,
                 args=(playback_audio, playback_rate, level_stop),
@@ -2070,7 +2070,7 @@ class AudioRouter:
                 stopped = bool(self._stop_requested)
                 self._playback_active = False
                 self._stop_requested = False
-            if self.voice_level_cb is not None and description == "raphael_voice":
+            if self.voice_level_cb is not None and description in ("raphael_voice", "persona_voice"):
                 try:
                     self.voice_level_cb(0.0)
                 except Exception:
