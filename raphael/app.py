@@ -4068,6 +4068,7 @@ class RaphaelApp:
             "profile": tk.StringVar(value=str(self.settings.get("stream_profile", "Normal"))),
             "visuals": tk.StringVar(value="RUNNING" if self.settings.get("overlay_enabled", True) else "DISABLED"),
             "audio": tk.StringVar(value=str(self.settings.get("audio_output", "Default audio device"))),
+            "persona": tk.StringVar(value=persona_label(self.settings)),
             "model": tk.StringVar(value="Local deterministic"),
             "followers": tk.StringVar(value="0 this stream"),
             "readiness": tk.StringVar(value="CHECKING"),
@@ -4166,14 +4167,18 @@ class RaphaelApp:
 
         system = ttk.LabelFrame(body, text="CURRENT SETUP", style="Card.TLabelframe", padding=14)
         system.pack(fill="x", pady=(0, 12))
-        for col, (label, key) in enumerate((("Audio", "audio"), ("Alert engine", "model"), ("Followers", "followers"))):
+        setup_items = (("Audio", "audio"), ("Persona", "persona"), ("Alert engine", "model"), ("Followers", "followers"))
+        for col, (label, key) in enumerate(setup_items):
             cell = ttk.Frame(system, style="Card.TFrame")
-            cell.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 7, 0 if col == 2 else 7))
+            cell.grid(
+                row=0, column=col, sticky="nsew",
+                padx=(0 if col == 0 else 7, 0 if col == len(setup_items) - 1 else 7),
+            )
             ttk.Label(cell, text=label.upper(), style="CardMuted.TLabel").pack(anchor="w")
-            ttk.Label(cell, textvariable=self.dashboard_vars[key], style="Card.TLabel", wraplength=245, justify="left").pack(anchor="w", pady=(3, 0))
+            ttk.Label(cell, textvariable=self.dashboard_vars[key], style="Card.TLabel", wraplength=220, justify="left").pack(anchor="w", pady=(3, 0))
             system.columnconfigure(col, weight=1)
         tools = ttk.Frame(system, style="Card.TFrame")
-        tools.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(13, 0))
+        tools.grid(row=1, column=0, columnspan=len(setup_items), sticky="ew", pady=(13, 0))
         ttk.Button(tools, text="System Health", style="Ghost.TButton", command=lambda: (self.nb.select(self.tabs["advanced"]), self.advanced_nb.select(self.tabs["health"]))).pack(side="left")
         ttk.Button(tools, text="Visual Controls", style="Ghost.TButton", command=lambda: self.nb.select(self.tabs["overlay"])).pack(side="left", padx=(8, 0))
         ttk.Button(tools, text="Save Configuration", style="Accent.TButton", command=self.save_config).pack(side="right")
@@ -4465,14 +4470,15 @@ class RaphaelApp:
             preview = dict(self.settings)
             preview["notice_enabled"] = bool(self.notice_var.get())
             preview["formal_identification"] = bool(self.formal_var.get())
+            preview["assistant_persona"] = persona_id_from_label(self.persona_var.get())
             preview["raphael_personality_mode"] = personality_mode({"raphael_personality_mode": self.personality_var.get()})
             preview["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             preview["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
             lines = [f"{label}:\n{text}" for label, text in personality_preview_samples(preview)]
-            messagebox.showinfo("Raphael Alert Preview", "\n\n".join(lines))
+            messagebox.showinfo(f"{persona_label(preview)} Alert Preview", "\n\n".join(lines))
         except Exception as exc:
             self.log.error(f"Alert wording preview failed | error={exc!r}", exc_info=True)
-            messagebox.showerror("Raphael Alert Preview", f"Could not build the alert preview.\n\n{exc}")
+            messagebox.showerror("Alert Preview", f"Could not build the alert preview.\n\n{exc}")
 
     def _build_diagnostics_tab(self, parent):
         self._page_header(parent, "DIAGNOSTICS & TEST ALL", "Run Raphael's real subsystems in a controlled sequence. Every run creates a shareable diagnostic log with PASS / WARN / FAIL results and timings.")
@@ -4810,6 +4816,7 @@ class RaphaelApp:
             self.dashboard_vars["audio"].set(f"MISSING • {selected_audio}")
         else:
             self.dashboard_vars["audio"].set(selected_audio)
+        self.dashboard_vars["persona"].set(persona_label(self.settings))
         self.dashboard_vars["model"].set("Deterministic • no GenAI")
         if "followers" in self.dashboard_vars:
             self.dashboard_vars["followers"].set(f"{int(getattr(self.pipeline, 'session_follows', 0))} this stream")
