@@ -1970,13 +1970,14 @@ class AudioRouter:
             return audio
         effects = voice_effects(self.settings)
         try:
-            pitch = max(0.96, min(1.12, float(effects.get("pitch_factor", 1.0))))
-            presence = max(0.0, min(0.30, float(effects.get("presence_boost", 0.0))))
+            pitch = max(0.96, min(1.18, float(effects.get("pitch_factor", 1.0))))
+            bass_cut_hz = max(0.0, min(260.0, float(effects.get("bass_cut_hz", 0.0))))
+            presence = max(0.0, min(0.35, float(effects.get("presence_boost", 0.0))))
             drive = max(1.0, min(1.30, float(effects.get("robot_drive", 1.0))))
         except Exception:
-            pitch, presence, drive = 1.0, 0.0, 1.0
+            pitch, bass_cut_hz, presence, drive = 1.0, 0.0, 0.0, 1.0
 
-        if abs(pitch - 1.0) < 0.005 and presence <= 0.001 and drive <= 1.001:
+        if abs(pitch - 1.0) < 0.005 and bass_cut_hz <= 1.0 and presence <= 0.001 and drive <= 1.001:
             return audio
 
         source = audio.astype(np.float32, copy=False)
@@ -1996,6 +1997,23 @@ class AudioRouter:
             source = shifted
 
         normal = source / 32768.0
+
+        # A gentle first-order high-pass removes some chest/bass weight from the
+        # male source voice. That keeps the result light and forward instead of
+        # sounding like a deep announcer with a robot effect added afterwards.
+        if bass_cut_hz > 1.0 and len(normal) > 1 and float(rate) > 0:
+            rc = 1.0 / (2.0 * np.pi * bass_cut_hz)
+            dt = 1.0 / float(rate)
+            alpha = rc / (rc + dt)
+            filtered = np.zeros_like(normal)
+            filtered[0] = normal[0]
+            for index in range(1, len(normal)):
+                filtered[index] = alpha * (
+                    filtered[index - 1] + normal[index] - normal[index - 1]
+                )
+            # Blend rather than fully high-pass so names remain natural.
+            normal = normal * 0.38 + filtered * 0.82
+
         if presence > 0.001 and len(normal) > 1:
             delta = np.zeros_like(normal)
             delta[1:] = normal[1:] - normal[:-1]
@@ -2007,7 +2025,8 @@ class AudioRouter:
         out = np.clip(normal * 32767.0, -32768.0, 32767.0).astype(np.int16)
         self.log.info(
             f"Persona timbre | persona={persona_label(self.settings)!r} | "
-            f"pitch_factor={pitch:.3f} | presence={presence:.3f} | drive={drive:.3f}",
+            f"pitch_factor={pitch:.3f} | bass_cut_hz={bass_cut_hz:.1f} | "
+            f"presence={presence:.3f} | drive={drive:.3f}",
             gui=False,
         )
         return out
