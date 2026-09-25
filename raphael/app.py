@@ -67,6 +67,22 @@ SEED_CONFIG_PATH = BASE / "config" / "settings.json"
 LOG_DIR = user_data_root() / "logs"
 LOG_PATH = LOG_DIR / "raphael.log"
 ALERT_PATH = BASE / "assets" / "raphael_notice.wav"
+APP_ICON_PATH = BASE / "assets" / "raphael_icon.png"
+
+
+def apply_window_icon(window):
+    """Apply Raphael's deterministic official icon when the runtime asset exists."""
+    try:
+        if APP_ICON_PATH.is_file():
+            icon = tk.PhotoImage(file=str(APP_ICON_PATH))
+            window.iconphoto(True, icon)
+            # Tk can release image resources if Python drops the last reference.
+            window._raphael_icon_ref = icon
+            return True
+    except Exception:
+        pass
+    return False
+
 def _resolve_persistent_data_dir():
     """Return Raphael's per-user data folder and make the Windows path robust.
 
@@ -885,6 +901,7 @@ class PersonaOverlay:
         # so OBS/TikTok Live Studio do not lose the Window Capture source.
         self.window = tk.Toplevel(root)
         self.window.title("Persona Visuals")
+        apply_window_icon(self.window)
         self.window.overrideredirect(True)
         self.window.configure(bg=self.TRANSPARENT)
         try:
@@ -3585,6 +3602,7 @@ class RaphaelApp:
             self.log.info(f"PERSISTENCE MIGRATION | {migration}")
         self.log.info(f"CONFIG | preset={self.settings.get('stream_profile', 'Normal')!r} | wording='persona_templates' | base_speech_rate={self.settings['speech_rate']} | persona_effects={voice_effects(self.settings)!r} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | expression={persona_expression(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
         self.root.title(f"{APP_NAME} v{VERSION}")
+        apply_window_icon(self.root)
         self.root.geometry("1220x860")
         self.root.minsize(1040, 720)
         self.root.configure(bg=self.BG)
