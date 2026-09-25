@@ -68,20 +68,43 @@ LOG_DIR = user_data_root() / "logs"
 LOG_PATH = LOG_DIR / "raphael.log"
 ALERT_PATH = BASE / "assets" / "raphael_notice.wav"
 APP_ICON_PATH = BASE / "assets" / "raphael_icon.png"
+APP_ICON_ICO_PATH = BASE / "assets" / "raphael.ico"
 
 
 def apply_window_icon(window):
-    """Apply Raphael's deterministic official icon when the runtime asset exists."""
+    """Apply Raphael's official icon to Tk and the native Windows title bar.
+
+    Windows title bars prefer a real multi-resolution ICO. iconphoto is kept
+    as the cross-platform/runtime fallback, while iconbitmap fixes the tiny
+    top-left title-bar icon on the packaged Windows build.
+    """
+    applied = False
+
+    def apply_windows_ico():
+        nonlocal applied
+        try:
+            if APP_ICON_ICO_PATH.is_file():
+                window.iconbitmap(str(APP_ICON_ICO_PATH))
+                applied = True
+        except Exception:
+            pass
+
+    # Apply immediately, then once more after Tk has created its native HWND.
+    apply_windows_ico()
     try:
         if APP_ICON_PATH.is_file():
             icon = tk.PhotoImage(file=str(APP_ICON_PATH))
             window.iconphoto(True, icon)
             # Tk can release image resources if Python drops the last reference.
             window._raphael_icon_ref = icon
-            return True
+            applied = True
     except Exception:
         pass
-    return False
+    try:
+        window.after_idle(apply_windows_ico)
+    except Exception:
+        pass
+    return applied
 
 def _resolve_persistent_data_dir():
     """Return Raphael's per-user data folder and make the Windows path robust.
@@ -3747,7 +3770,18 @@ class RaphaelApp:
         st.configure("TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), relief="flat")
         st.configure("Primary.TButton", font=("Segoe UI Semibold", 9), padding=(12, 8), foreground=self.PALETTE["accent_text"], background=self.CYAN)
         st.configure("Accent.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.PALETTE["accent_text"], background=self.CYAN)
-        st.configure("Secondary.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.WHITE, background=control)
+        st.configure("Secondary.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.WHITE, background=control, borderwidth=0)
+        # Clam/Windows otherwise injects a pale disabled background. Explicitly
+        # map disabled Secondary buttons so "Install update" stays inside the
+        # active application palette until an update is ready.
+        st.map(
+            "Secondary.TButton",
+            background=[("disabled", control), ("active", self.CARD), ("pressed", self.CARD)],
+            foreground=[("disabled", self.MUTED), ("active", self.WHITE), ("pressed", self.WHITE)],
+            bordercolor=[("disabled", self.BORDER), ("active", self.BORDER), ("pressed", self.BORDER)],
+            lightcolor=[("disabled", control), ("active", self.CARD), ("pressed", self.CARD)],
+            darkcolor=[("disabled", control), ("active", self.CARD), ("pressed", self.CARD)],
+        )
         st.configure("Ghost.TButton", font=("Segoe UI Semibold", 9), padding=(9, 6), foreground=self.MUTED, background=self.CARD)
         st.configure("Danger.TButton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.DANGER_TEXT, background=self.DANGER_BG)
         st.configure("TMenubutton", font=("Segoe UI Semibold", 9), padding=(10, 7), foreground=self.WHITE, background=control, arrowcolor=self.CYAN, relief="flat")
