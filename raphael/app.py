@@ -33,9 +33,10 @@ from twitch_ui import TwitchTab
 from persona_visuals import DefaultVisualRenderer, HyperactiveRobotRenderer
 from single_user_state import SingleUserState, AppStateError
 from personas import (
-    PERSONA_EXPRESSIONS,
+    PERSONA_EXPRESSIONS, DEFAULT_VOICE_GENDERS,
     normalize_persona, persona_label, persona_description, persona_choices, persona_id_from_label,
-    persona_expression, persona_visual_profile, voice_preferences, pace_offset,
+    persona_expression, persona_visual_profile, voice_preferences, default_voice_gender,
+    voice_gender_preference, pace_offset,
     voice_effects, visual_motion, diagnostic_line,
     compose_follow as compose_persona_follow,
     compose_gift as compose_persona_gift,
@@ -167,6 +168,7 @@ DEFAULTS = {
     "alert_sound_volume": 0.28,
     "assistant_persona": "default",
     "persona_expression": "Balanced",
+    "default_voice_gender": "Female",
     "normalize_usernames_for_speech": True,
     "username_safety_filter_enabled": True,
     "username_safety_extra_blocked_terms": "",
@@ -2294,26 +2296,81 @@ class WindowsSpeech:
             if self._active_cycle_id == cycle_id:
                 self.current_stage = str(stage or "idle")
 
+    @staticmethod
+    def _voice_gender(token):
+        try:
+            raw = str(token.GetAttribute("Gender") or "").strip().title()
+            return raw if raw in DEFAULT_VOICE_GENDERS else ""
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _description_matches_gender(desc, gender):
+        text = str(desc or "").casefold()
+        if gender == "Male":
+            return any(name in text for name in ("david", "mark", "guy", "george", "richard", "james"))
+        if gender == "Female":
+            return any(name in text for name in ("jenny", "aria", "zira", "hazel", "susan", "heera"))
+        return False
+
     def _choose_voice(self, speaker):
         voices = speaker.GetVoices()
         preferred = voice_preferences(self.settings)
+        desired_gender = voice_gender_preference(self.settings)
         all_voices = []
         for i in range(voices.Count):
             token = voices.Item(i)
             desc = str(token.GetDescription())
-            all_voices.append((token, desc))
-        if not preferred:
-            # Default persona respects the user's normal Windows SAPI voice.
+            gender = self._voice_gender(token)
+            all_voices.append((token, desc, gender))
+
+        # Default is intentionally simple: Female or Male. Preserve the user's
+        # current Windows voice when it already matches their selected gender.
+        if normalize_persona(self.settings) == "default":
             try:
-                token = speaker.Voice
-                return token, str(token.GetDescription())
+                current = speaker.Voice
+                current_desc = str(current.GetDescription())
+                current_gender = self._voice_gender(current)
+                if current_gender == desired_gender or (
+                    not current_gender and self._description_matches_gender(current_desc, desired_gender)
+                ):
+                    return current, current_desc
             except Exception:
                 pass
+            for token, desc, gender in all_voices:
+                if gender == desired_gender:
+                    return token, desc
+            for token, desc, _gender in all_voices:
+                if self._description_matches_gender(desc, desired_gender):
+                    return token, desc
+            # A requested gender may genuinely be absent from the Windows voice
+            # installation. Fall back safely rather than breaking all alerts.
+            try:
+                current = speaker.Voice
+                return current, str(current.GetDescription())
+            except Exception:
+                return (all_voices[0][0], all_voices[0][1]) if all_voices else (None, "Unknown")
+
+        # Hyperactive Robot must use a male voice when one is installed. Prefer
+        # the known natural Windows male voices before taking any other male token.
+        if desired_gender == "Male":
+            male_voices = [
+                row for row in all_voices
+                if row[2] == "Male" or self._description_matches_gender(row[1], "Male")
+            ]
+            for name in preferred:
+                for token, desc, _gender in male_voices:
+                    if name in desc.lower():
+                        return token, desc
+            if male_voices:
+                return male_voices[0][0], male_voices[0][1]
+
+        # Raphael retains its established name-based voice behavior.
         for name in preferred:
-            for token, desc in all_voices:
+            for token, desc, _gender in all_voices:
                 if name in desc.lower():
                     return token, desc
-        return all_voices[0] if all_voices else (None, "Unknown")
+        return (all_voices[0][0], all_voices[0][1]) if all_voices else (None, "Unknown")
 
     @staticmethod
     def _sapi_rate_from_pace(pace):
@@ -4178,6 +4235,23 @@ class RaphaelApp:
 
         voice = self._card(cfg, "VOICE & OUTPUT")
         row = 0
+        self.default_voice_gender_var = tk.StringVar(value=default_voice_gender(self.settings))
+        ttk.Label(voice, text="Default persona voice", style="Card.TLabel").grid(row=row, column=0, sticky="w", pady=5)
+        ttk.Combobox(
+            voice,
+            textvariable=self.default_voice_gender_var,
+            values=DEFAULT_VOICE_GENDERS,
+            state="readonly",
+            width=18,
+        ).grid(row=row, column=1, sticky="w", pady=5)
+        row += 1
+        ttk.Label(
+            voice,
+            text="Used by Default only. Hyperactive Robot always uses a male voice; Raphael keeps its established voice.",
+            style="CardMuted.TLabel",
+            wraplength=760,
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 7))
+        row += 1
         row = self._entry(voice, row, "Speech pace", "speech_rate")
         row = self._entry(voice, row, "SAPI voice volume (0.0–1.0)", "speech_volume")
         row = self._entry(voice, row, "Extra stream voice gain (dB)", "speech_gain_db")
@@ -4951,6 +5025,7 @@ class RaphaelApp:
             updated["audio_output"] = self.audio_var.get() or "Default audio device"
             updated["assistant_persona"] = persona_id_from_label(self.persona_var.get())
             updated["persona_expression"] = persona_expression({"persona_expression": self.personality_var.get()})
+            updated["default_voice_gender"] = default_voice_gender(self.default_voice_gender_var.get())
             updated["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             updated["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
             updated["alert_sound_enabled"] = bool(self.chime_var.get())
@@ -5012,7 +5087,7 @@ class RaphaelApp:
             if self.viewer_count is not None:
                 self._consider_auto_preset(self.viewer_count)
             effects = voice_effects(updated)
-            self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
+            self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | default_voice_gender={updated['default_voice_gender']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
         except Exception as exc:
             self.log.error(f"Settings save failure | error={exc!r}", exc_info=True)
 
