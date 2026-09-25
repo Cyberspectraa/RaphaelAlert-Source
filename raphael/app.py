@@ -3849,26 +3849,26 @@ class RaphaelApp:
             cx, cy = width / 2, height / 2
             state = str(self.status_var.get()).upper()
             if state == "SPEAKING":
-                accent, inner = "#FFD08A", "#FF8A2B"
+                accent, inner = self.WARN_TEXT, self.CYAN
             elif state == "PROCESSING":
-                accent, inner = "#FFC36A", "#C96B22"
+                accent, inner = self.CYAN, self.WARN_TEXT
             else:
-                accent, inner = "#FFB14D", "#7B451E"
+                accent, inner = self.CYAN, self.MUTED
             radius = min(width, height) * 0.34
             # A small procedural Raphael sigil gives the console some identity without
             # adding another image asset or affecting the OBS capture overlay.
-            canvas.create_oval(cx-radius-12, cy-radius-12, cx+radius+12, cy+radius+12, outline="#3B2C21", width=2)
+            canvas.create_oval(cx-radius-12, cy-radius-12, cx+radius+12, cy+radius+12, outline=self.BORDER, width=2)
             canvas.create_oval(cx-radius, cy-radius, cx+radius, cy+radius, outline=accent, width=2)
-            canvas.create_oval(cx-radius*0.68, cy-radius*0.68, cx+radius*0.68, cy+radius*0.68, outline="#7D5332", width=1)
+            canvas.create_oval(cx-radius*0.68, cy-radius*0.68, cx+radius*0.68, cy+radius*0.68, outline=self.MUTED, width=1)
             for idx in range(12):
                 angle = (idx * 30 + (8 if state == "PROCESSING" else 0)) * math.pi / 180.0
                 r1, r2 = radius * 0.78, radius * 0.97
                 x1, y1 = cx + math.cos(angle) * r1, cy + math.sin(angle) * r1
                 x2, y2 = cx + math.cos(angle) * r2, cy + math.sin(angle) * r2
                 canvas.create_line(x1, y1, x2, y2, fill=accent, width=2)
-            canvas.create_oval(cx-22, cy-22, cx+22, cy+22, fill="#24160E", outline=inner, width=2)
-            canvas.create_text(cx, cy-1, text="R", fill="#FFF1DB", font=("Segoe UI Semibold", 22))
-            canvas.create_text(cx, cy+radius+28, text=state, fill="#B7A18C", font=("Segoe UI Semibold", 8))
+            canvas.create_oval(cx-22, cy-22, cx+22, cy+22, fill=self.PANEL, outline=inner, width=2)
+            canvas.create_text(cx, cy-1, text=(self.active_user_profile.get("name", "R")[:1] or "R").upper(), fill=self.WHITE, font=("Segoe UI Semibold", 22))
+            canvas.create_text(cx, cy+radius+28, text=state, fill=self.MUTED, font=("Segoe UI Semibold", 8))
         except Exception:
             pass
 
@@ -3914,13 +3914,13 @@ class RaphaelApp:
 
         live_col = tk.Frame(header, bg=self.BG)
         live_col.pack(side="right")
-        self.connection_pill = tk.Label(live_col, textvariable=self.connection_var, bg="#352315", fg="#FFD08A", font=("Segoe UI Semibold", 9), padx=10, pady=5)
+        self.connection_pill = tk.Label(live_col, textvariable=self.connection_var, bg=self.WARN_BG, fg=self.WARN_TEXT, font=("Segoe UI Semibold", 9), padx=10, pady=5)
         self.connection_pill.pack(side="left", padx=(0, 8))
         self.twitch_pill = tk.Label(live_col, textvariable=self.twitch_status_var,
-                                    bg="#352315", fg="#FFD08A",
+                                    bg=self.WARN_BG, fg=self.WARN_TEXT,
                                     font=("Segoe UI Semibold", 9), padx=10, pady=5)
         self.twitch_pill.pack(side="left", padx=(0, 8))
-        self.status_pill = tk.Label(live_col, textvariable=self.status_var, bg="#301A12", fg="#FF9A3D", font=("Segoe UI Semibold", 9), padx=10, pady=5)
+        self.status_pill = tk.Label(live_col, textvariable=self.status_var, bg=self.WARN_BG, fg=self.WARN_TEXT, font=("Segoe UI Semibold", 9), padx=10, pady=5)
         self.status_pill.pack(side="left")
 
         toolbar = tk.Frame(self.root, bg=self.PANEL, padx=18, pady=9)
@@ -3989,7 +3989,7 @@ class RaphaelApp:
         self._update_dashboard()
 
     def _build_dashboard_tab(self, parent):
-        self._page_header(parent, "STREAM CONTROL", "Raphael's operator console: readiness first, live activity second, recovery controls always within reach.")
+        self._page_header(parent, "STREAM CONTROL", "Stream operator console: readiness first, live activity second, recovery controls always within reach.")
         body = self._make_scrollable(parent)
         self.dashboard_vars = {
             "state": tk.StringVar(value=self.status_var.get()),
@@ -4013,24 +4013,24 @@ class RaphaelApp:
             "session": tk.StringVar(value="0 accepted • 0 spoken • 0 suppressed • 0 dropped"),
         }
 
-        hero = tk.Frame(body, bg="#121820", highlightthickness=1, highlightbackground="#6B4527", padx=18, pady=16)
+        hero = tk.Frame(body, bg=self.CARD, highlightthickness=1, highlightbackground=self.BORDER, padx=18, pady=16)
         hero.pack(fill="x", pady=(0, 12))
-        hero_left = tk.Frame(hero, bg="#121820")
+        hero_left = tk.Frame(hero, bg=self.CARD)
         hero_left.pack(side="left", fill="both", expand=True)
-        tk.Label(hero_left, text="STREAM READINESS", bg="#121820", fg=self.MUTED, font=("Segoe UI Semibold", 9)).pack(anchor="w")
-        self.readiness_label = tk.Label(hero_left, textvariable=self.dashboard_vars["readiness"], bg="#121820", fg="#FFD27A", font=("Segoe UI Semibold", 26))
+        tk.Label(hero_left, text="STREAM READINESS", bg=self.CARD, fg=self.MUTED, font=("Segoe UI Semibold", 9)).pack(anchor="w")
+        self.readiness_label = tk.Label(hero_left, textvariable=self.dashboard_vars["readiness"], bg=self.CARD, fg=self.WARN_TEXT, font=("Segoe UI Semibold", 26))
         self.readiness_label.pack(anchor="w", pady=(3, 2))
-        tk.Label(hero_left, textvariable=self.dashboard_vars["readiness_detail"], bg="#121820", fg="#D7C4AF", font=("Segoe UI", 10), wraplength=720, justify="left").pack(anchor="w")
-        hero_buttons = tk.Frame(hero_left, bg="#121820")
+        tk.Label(hero_left, textvariable=self.dashboard_vars["readiness_detail"], bg=self.CARD, fg=self.WHITE, font=("Segoe UI", 10), wraplength=720, justify="left").pack(anchor="w")
+        hero_buttons = tk.Frame(hero_left, bg=self.CARD)
         hero_buttons.pack(anchor="w", pady=(13, 0))
         ttk.Button(hero_buttons, text="Prepare Stream", style="Primary.TButton", command=self.prepare_stream).pack(side="left")
         ttk.Button(hero_buttons, text="Reconnect TikFinity", style="Secondary.TButton", command=self.connect).pack(side="left", padx=(8, 0))
         ttk.Button(hero_buttons, text="Run TEST ALL", style="Secondary.TButton", command=self.test_all).pack(side="left", padx=(8, 0))
         ttk.Button(hero_buttons, text="Preview Visual", style="Ghost.TButton", command=self.preview_visual_cycle).pack(side="left", padx=(8, 0))
 
-        core = tk.Frame(hero, bg="#0E131A", highlightthickness=1, highlightbackground="#3C2B20", padx=8, pady=8)
+        core = tk.Frame(hero, bg=self.PANEL, highlightthickness=1, highlightbackground=self.BORDER, padx=8, pady=8)
         core.pack(side="right", padx=(18, 0))
-        self.dashboard_core_canvas = tk.Canvas(core, width=150, height=150, bg="#0E131A", highlightthickness=0, borderwidth=0)
+        self.dashboard_core_canvas = tk.Canvas(core, width=150, height=150, bg=self.PANEL, highlightthickness=0, borderwidth=0)
         self.dashboard_core_canvas.pack()
         self.dashboard_core_canvas.bind("<Configure>", lambda _e: self._draw_dashboard_core())
 
@@ -4038,16 +4038,16 @@ class RaphaelApp:
         metrics.pack(fill="x", pady=(0, 12))
         metric_specs = (
             ("TIKFINITY", "connection", self.CYAN),
-            ("RAPHAEL", "state", "#FFD08A"),
-            ("QUEUE", "queue", "#FFC36A"),
-            ("VIEWERS", "viewers", "#79F2C0"),
-            ("SESSION", "uptime", "#D8C0FF"),
+            ("ALERTS", "state", self.WARN_TEXT),
+            ("QUEUE", "queue", self.CYAN),
+            ("VIEWERS", "viewers", self.SUCCESS_TEXT),
+            ("SESSION", "uptime", self.MUTED),
         )
         for col, (title, key, accent) in enumerate(metric_specs):
-            tile = tk.Frame(metrics, bg="#171D26", highlightthickness=1, highlightbackground="#493323", padx=12, pady=10)
+            tile = tk.Frame(metrics, bg=self.CARD, highlightthickness=1, highlightbackground=self.BORDER, padx=12, pady=10)
             tile.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 4, 0 if col == len(metric_specs)-1 else 4))
-            tk.Label(tile, text=title, bg="#171D26", fg=self.MUTED, font=("Segoe UI Semibold", 8)).pack(anchor="w")
-            tk.Label(tile, textvariable=self.dashboard_vars[key], bg="#171D26", fg=accent, font=("Segoe UI Semibold", 11), wraplength=205, justify="left").pack(anchor="w", pady=(4, 0))
+            tk.Label(tile, text=title, bg=self.CARD, fg=self.MUTED, font=("Segoe UI Semibold", 8)).pack(anchor="w")
+            tk.Label(tile, textvariable=self.dashboard_vars[key], bg=self.CARD, fg=accent, font=("Segoe UI Semibold", 11), wraplength=205, justify="left").pack(anchor="w", pady=(4, 0))
             metrics.columnconfigure(col, weight=1)
 
         columns = ttk.Frame(body, style="Panel.TFrame")
@@ -4062,7 +4062,7 @@ class RaphaelApp:
         live_fields = (
             ("Current event", "current_event"),
             ("Current speech", "current_speech"),
-            ("Last Raphael line", "last_spoken"),
+            ("Last spoken line", "last_spoken"),
             ("Last completed", "last_completed"),
         )
         for row, (label, key) in enumerate(live_fields):
@@ -4107,10 +4107,10 @@ class RaphaelApp:
         ttk.Button(tools, text="Visual Controls", style="Ghost.TButton", command=lambda: self.nb.select(self.tabs["overlay"])).pack(side="left", padx=(8, 0))
         ttk.Button(tools, text="Save Configuration", style="Accent.TButton", command=self.save_config).pack(side="right")
 
-        note = tk.Frame(body, bg="#121820", highlightthickness=1, highlightbackground="#3C2B20", padx=12, pady=9)
+        note = tk.Frame(body, bg=self.CARD, highlightthickness=1, highlightbackground=self.BORDER, padx=12, pady=9)
         note.pack(fill="x", pady=(0, 4))
-        tk.Label(note, text="STREAM TIP", bg="#121820", fg=self.CYAN, font=("Segoe UI Semibold", 8)).pack(side="left")
-        tk.Label(note, text="  Keep this Dashboard open while live. If anything behaves strangely, Emergency Reset recovers Raphael without closing the app.", bg="#121820", fg=self.MUTED, font=("Segoe UI", 9), wraplength=920, justify="left").pack(side="left")
+        tk.Label(note, text="STREAM TIP", bg=self.CARD, fg=self.CYAN, font=("Segoe UI Semibold", 8)).pack(side="left")
+        tk.Label(note, text="  Keep this Dashboard open while live. If anything behaves strangely, Emergency Reset recovers the alert system without closing the app.", bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 9), wraplength=920, justify="left").pack(side="left")
 
     def _build_settings_tab(self, parent):
         self._page_header(parent, "SETTINGS", "Stream alerts, voice and behavior. Technical timing remains tucked away under Advanced Settings.")
@@ -4426,7 +4426,7 @@ class RaphaelApp:
         self.diag_status_vars = {}
         self.diag_detail_vars = {}
         self.diag_status_labels = {}
-        result_grid = tk.Frame(tests, bg="#171D26")
+        result_grid = tk.Frame(tests, bg=self.CARD)
         result_grid.pack(fill="x", pady=(4, 0))
         test_rows = (
             ("application", "Application / storage"),
@@ -4448,19 +4448,19 @@ class RaphaelApp:
             ("queue", "Queue / serialization"),
         )
         for row, (key, label) in enumerate(test_rows):
-            tk.Label(result_grid, text=label, bg="#171D26", fg=self.MUTED, font=("Segoe UI", 9), width=22, anchor="w").grid(row=row, column=0, sticky="w", pady=3)
+            tk.Label(result_grid, text=label, bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 9), width=22, anchor="w").grid(row=row, column=0, sticky="w", pady=3)
             self.diag_status_vars[key] = tk.StringVar(value="NOT RUN")
             self.diag_detail_vars[key] = tk.StringVar(value="")
-            status_label = tk.Label(result_grid, textvariable=self.diag_status_vars[key], bg="#171D26", fg="#8D745E", font=("Segoe UI Semibold", 9), width=11, anchor="w")
+            status_label = tk.Label(result_grid, textvariable=self.diag_status_vars[key], bg=self.CARD, fg=self.MUTED, font=("Segoe UI Semibold", 9), width=11, anchor="w")
             status_label.grid(row=row, column=1, sticky="w", padx=(8, 4), pady=3)
             self.diag_status_labels[key] = status_label
-            tk.Label(result_grid, textvariable=self.diag_detail_vars[key], bg="#171D26", fg="#D8C4AF", font=("Segoe UI", 9), anchor="w").grid(row=row, column=2, sticky="ew", padx=(4, 0), pady=3)
+            tk.Label(result_grid, textvariable=self.diag_detail_vars[key], bg=self.CARD, fg=self.WHITE, font=("Segoe UI", 9), anchor="w").grid(row=row, column=2, sticky="ew", padx=(4, 0), pady=3)
         result_grid.columnconfigure(2, weight=1)
 
         ttk.Label(parent, text="LIVE LOG", style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
-        body = tk.Frame(parent, bg="#0C1016", highlightthickness=1, highlightbackground="#5B371E")
+        body = tk.Frame(parent, bg=self.PANEL, highlightthickness=1, highlightbackground=self.BORDER)
         body.pack(fill="both", expand=True)
-        self.log_box = tk.Text(body, wrap="word", state="disabled", bg="#0C1016", fg="#FFE8C7", insertbackground=self.WHITE, relief="flat", font=("Consolas", 9), padx=10, pady=10)
+        self.log_box = tk.Text(body, wrap="word", state="disabled", bg=self.PANEL, fg=self.WHITE, insertbackground=self.WHITE, relief="flat", font=("Consolas", 9), padx=10, pady=10)
         scroll = ttk.Scrollbar(body, orient="vertical", command=self.log_box.yview)
         self.log_box.configure(yscrollcommand=scroll.set)
         self.log_box.pack(side="left", fill="both", expand=True)
@@ -4492,7 +4492,7 @@ class RaphaelApp:
         ttk.Button(actions, text="Hide", command=self._visual_hide_capture).pack(side="left", padx=(8, 0))
         ttk.Button(actions, text="Bring To Front", command=self._visual_bring_to_front).pack(side="left", padx=(8, 0))
         demo_btn = ttk.Menubutton(actions, text="Test Visual ▾")
-        demo_menu = tk.Menu(demo_btn, tearoff=False, bg="#171D26", fg=self.WHITE, activebackground="#5A351B", activeforeground=self.WHITE)
+        demo_menu = tk.Menu(demo_btn, tearoff=False, bg=self.CARD, fg=self.WHITE, activebackground=self.PANEL, activeforeground=self.WHITE)
         demo_menu.add_command(label="Processing", command=self.overlay.demo_processing)
         demo_menu.add_command(label="Speaking", command=self.overlay.demo_speaking)
         demo_menu.add_command(label="Processing → Speaking", command=self.overlay.demo_transition)
@@ -4757,7 +4757,7 @@ class RaphaelApp:
         }.get(readiness, "Raphael is monitoring system readiness.")
         self.dashboard_vars["readiness_detail"].set(detail)
         if hasattr(self, "readiness_label"):
-            color = {"ok": "#79F2C0", "warn": "#FFD27A", "bad": "#FF7A8A"}.get(level, "#FFD27A")
+            color = {"ok": self.SUCCESS_TEXT, "warn": self.WARN_TEXT, "bad": self.DANGER_TEXT}.get(level, self.WARN_TEXT)
             self.readiness_label.configure(fg=color)
 
         self._update_visual_controls_status()
@@ -4778,7 +4778,7 @@ class RaphaelApp:
         for i, name in enumerate(("Startup readiness", "Background runtime", "Privacy boundary", "TikFinity", "Alert engine", "Windows TTS", "Audio output", "Raphael Visuals", "Event queues")):
             ttk.Label(grid, text=name, style="Card.TLabel", width=20).grid(row=i, column=0, sticky="w", pady=7)
             var = tk.StringVar(value="CHECKING…")
-            lbl = tk.Label(grid, textvariable=var, bg="#171D26", fg="#FFD27A", anchor="w", font=("Segoe UI Semibold", 10))
+            lbl = tk.Label(grid, textvariable=var, bg=self.CARD, fg=self.WARN_TEXT, anchor="w", font=("Segoe UI Semibold", 10))
             lbl.grid(row=i, column=1, sticky="ew", pady=7)
             self.health_rows[name] = (var, lbl)
         grid.columnconfigure(1, weight=1)
@@ -4913,7 +4913,7 @@ class RaphaelApp:
             return
         var, lbl = self.health_rows[name]
         var.set(text)
-        color = {"ok": "#79F2C0", "warn": "#FFD27A", "bad": "#FF7A8A"}.get(level, "#FFD27A")
+        color = {"ok": self.SUCCESS_TEXT, "warn": self.WARN_TEXT, "bad": self.DANGER_TEXT}.get(level, self.WARN_TEXT)
         lbl.configure(fg=color)
 
     def _update_local_health(self):
@@ -5259,13 +5259,13 @@ class RaphaelApp:
     # ---- Integrated diagnostics -------------------------------------------------
     def _diag_status_color(self, status):
         return {
-            "PASS": "#79F2C0",
-            "WARN": "#FFD08A",
-            "FAIL": "#FF8A9A",
-            "RUNNING": "#FFB14D",
-            "QUEUED": "#D8C4AF",
-            "NOT RUN": "#8D745E",
-        }.get(str(status).upper(), "#D8C4AF")
+            "PASS": self.SUCCESS_TEXT,
+            "WARN": self.WARN_TEXT,
+            "FAIL": self.DANGER_TEXT,
+            "RUNNING": self.CYAN,
+            "QUEUED": self.MUTED,
+            "NOT RUN": self.MUTED,
+        }.get(str(status).upper(), self.MUTED)
 
     def _diag_set_ui_result(self, key, status, detail="", seconds=None):
         def apply():
@@ -6008,11 +6008,11 @@ class RaphaelApp:
             self.status_var.set(value)
             if hasattr(self, "status_pill"):
                 palette = {
-                    "STANDBY": ("#2A1B12", "#FFB14D"),
-                    "PROCESSING": ("#352315", "#FFC36A"),
-                    "SPEAKING": ("#432412", "#FFD08A"),
+                    "STANDBY": (self.WARN_BG, self.WARN_TEXT),
+                    "PROCESSING": (self.WARN_BG, self.WARN_TEXT),
+                    "SPEAKING": (self.SUCCESS_BG, self.SUCCESS_TEXT),
                 }
-                bg, fg = palette.get(value, ("#241A14", "#FFF5E8"))
+                bg, fg = palette.get(value, (self.PANEL, self.WHITE))
                 self.status_pill.configure(bg=bg, fg=fg)
             self.overlay.set_state(state)
             self._update_dashboard()
@@ -6028,11 +6028,11 @@ class RaphaelApp:
             self.connection_var.set(f"TikFinity: {value}")
             if hasattr(self, "connection_pill"):
                 if value == "ONLINE":
-                    self.connection_pill.configure(bg="#123025", fg="#79F2C0")
+                    self.connection_pill.configure(bg=self.SUCCESS_BG, fg=self.SUCCESS_TEXT)
                 elif value in ("CONNECTING", "RETRYING"):
-                    self.connection_pill.configure(bg="#352315", fg="#FFD08A")
+                    self.connection_pill.configure(bg=self.WARN_BG, fg=self.WARN_TEXT)
                 else:
-                    self.connection_pill.configure(bg="#301821", fg="#FF8A9A")
+                    self.connection_pill.configure(bg=self.DANGER_BG, fg=self.DANGER_TEXT)
             self._update_dashboard()
         self.root.after(0, apply)
 
