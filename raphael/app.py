@@ -3924,6 +3924,7 @@ class RaphaelApp:
         self.status_pill.pack(side="left")
 
         toolbar = tk.Frame(self.root, bg=self.PANEL, padx=18, pady=9)
+        self.toolbar = toolbar
         toolbar.pack(fill="x", padx=0, pady=(0, 10))
         ttk.Button(toolbar, text="Prepare Stream", style="Primary.TButton", command=self.prepare_stream).pack(side="left")
         ttk.Button(toolbar, text="Reconnect TikFinity", style="Secondary.TButton", command=self.connect).pack(side="left", padx=(8, 0))
