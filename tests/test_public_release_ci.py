@@ -52,7 +52,7 @@ class ReleaseBoundaryTests(unittest.TestCase):
     def test_publisher_accepts_only_successful_private_candidate_from_exact_current_main(self):
         publish = PUBLISH.read_text(encoding='utf-8')
         for required in (
-            '366289482',
+            '366369838',
             "'event':'workflow_dispatch'",
             "'conclusion':'success'",
             "'status':'completed'",
