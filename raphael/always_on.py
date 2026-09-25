@@ -7,6 +7,8 @@ import threading
 import time
 from pathlib import Path
 
+from runtime_paths import resource_root
+
 
 try:
     import pystray
@@ -351,6 +353,16 @@ class TrayController:
         return os.name == "nt" and tray_library_available()
 
     def _image(self):
+        # Use the same official asset as the EXE/window so the app has one
+        # consistent identity everywhere. Keep the old procedural circles only
+        # as a safe fallback for source checkouts that have not generated assets.
+        try:
+            icon_path = resource_root() / "assets" / "raphael_icon.png"
+            if icon_path.is_file():
+                with Image.open(icon_path) as source:
+                    return source.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+        except Exception:
+            pass
         image = Image.new("RGBA", (64, 64), (10, 14, 20, 255))
         draw = ImageDraw.Draw(image)
         draw.ellipse((6, 6, 58, 58), outline=(255, 177, 77, 255), width=4)
