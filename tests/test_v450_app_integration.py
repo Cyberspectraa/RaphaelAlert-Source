@@ -25,16 +25,26 @@ class V450AppIntegrationTests(unittest.TestCase):
             "Duplicate",
             "Rename",
             "Delete",
+            "ASSISTANT PERSONA",
+            "Default",
+            "Raphael",
+            "Hyperactive Robot",
             "APPEARANCE",
             "Light",
             "Dark",
             "System",
-            "Raphael",
             "switch_user_profile",
             "set_application_theme",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, self.text)
+
+    def test_assistant_persona_is_saved_per_user_profile(self):
+        self.assertIn('"assistant_persona": "default"', self.text)
+        self.assertIn("persona_id_from_label(self.persona_var.get())", self.text)
+        self.assertIn("persona_label(self.settings)", self.text)
+        self.assertIn("voice_preferences(self.settings)", self.text)
+        self.assertIn("pace_offset(self.settings)", self.text)
 
     def test_old_stream_profile_wording_is_disambiguated(self):
         self.assertIn('text="Stream preset"', self.text)
