@@ -1,4 +1,4 @@
-"""Assistant persona contract: per-profile wording and voice identity stay deterministic."""
+"""Assistant persona contract: wording, voice, effects and visuals stay deterministic."""
 import sys
 import unittest
 from pathlib import Path
@@ -11,6 +11,9 @@ from personas import (
     normalize_persona,
     voice_preferences,
     pace_offset,
+    persona_visual_profile,
+    voice_effects,
+    visual_motion,
     compose_follow,
     compose_gift,
     compose_moderator_join,
@@ -32,34 +35,44 @@ class PersonaTests(unittest.TestCase):
 
     def test_personas_have_different_follow_wording(self):
         names = ["Astra"]
-        default = compose_follow("default", names, mode="Balanced")
-        raphael = compose_follow("raphael", names, mode="Balanced", notice=True, formal=True)
-        robot = compose_follow("hyperactive_robot", names, mode="Balanced")
+        default = compose_follow("default", names, expression="Balanced")
+        raphael = compose_follow("raphael", names, expression="Balanced")
+        robot = compose_follow("hyperactive_robot", names, expression="Balanced")
         self.assertEqual(default, "Astra followed the stream. Welcome!")
         self.assertIn("Notice.", raphael)
         self.assertIn("New follower detected!", robot)
         self.assertEqual(len({default, raphael, robot}), 3)
 
     def test_personas_have_different_gift_wording(self):
-        default = compose_gift("default", ["Lumen"], "a Rose", mode="Balanced")
-        raphael = compose_gift("raphael", ["Lumen"], "a Rose", mode="Balanced", notice=True, formal=True)
-        robot = compose_gift("hyperactive_robot", ["Lumen"], "a Rose", mode="Balanced")
+        default = compose_gift("default", ["Lumen"], "a Rose", expression="Balanced")
+        raphael = compose_gift("raphael", ["Lumen"], "a Rose", expression="Balanced", notice=True, formal=True)
+        robot = compose_gift("hyperactive_robot", ["Lumen"], "a Rose", expression="Balanced")
         self.assertEqual(default, "Lumen sent a Rose. Thank you!")
         self.assertIn("Notice.", raphael)
         self.assertIn("Whoa!", robot)
 
-    def test_voice_identity_is_persona_specific(self):
+    def test_voice_and_visual_identity_are_persona_specific(self):
         self.assertEqual(voice_preferences("default"), ())
         self.assertIn("jenny", voice_preferences("raphael"))
         self.assertIn("david", voice_preferences("hyperactive_robot"))
         self.assertEqual(pace_offset("default"), 0)
         self.assertGreater(pace_offset("hyperactive_robot"), 0)
+        self.assertEqual(persona_visual_profile("default"), "clean_orb")
+        self.assertEqual(persona_visual_profile("raphael"), "raphael_seal")
+        self.assertEqual(persona_visual_profile("hyperactive_robot"), "robot_hud")
+        self.assertFalse(voice_effects("default")["echo_enabled"])
+        self.assertTrue(voice_effects("raphael")["echo_enabled"])
+        self.assertTrue(voice_effects("hyperactive_robot")["echo_enabled"])
+        self.assertGreater(
+            visual_motion("hyperactive_robot")["outer_speed"],
+            visual_motion("raphael")["outer_speed"],
+        )
 
     def test_other_alert_classes_are_persona_aware(self):
         self.assertIn("Security bot detected!", compose_moderator_join("hyperactive_robot", "Nova", "Balanced"))
         self.assertIn(
             "Incoming raid!",
-            compose_twitch_persona("hyperactive_robot", "raid", "Nova", count=12, mode="Balanced"),
+            compose_twitch_persona("hyperactive_robot", "raid", "Nova", count=12, expression="Balanced"),
         )
 
 
