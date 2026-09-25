@@ -174,7 +174,7 @@ DEFAULTS = {
 
 IGNORED_TIKFINITY_EVENTS = {"config", "member", "like", "share", "subscribe", "social"}
 
-PROFILE_PRESETS = {
+STREAM_PRESETS = {
     "Normal": {
         "gift_batch_quiet_seconds": 1.8,
         "gift_batch_max_seconds": 8.0,
@@ -430,7 +430,7 @@ def load_settings():
         for key in DEFAULTS:
             if key in loaded:
                 data[key] = loaded[key]
-        preset = PROFILE_PRESETS.get(str(data.get("stream_profile", "Normal")), PROFILE_PRESETS["Normal"])
+        preset = STREAM_PRESETS.get(str(data.get("stream_profile", "Normal")), STREAM_PRESETS["Normal"])
         if "follow_batch_quiet_seconds" not in loaded:
             data["follow_batch_quiet_seconds"] = preset["follow_batch_quiet_seconds"]
         if "follow_batch_max_seconds" not in loaded:
@@ -3441,7 +3441,7 @@ class Tikfinity:
                     elif event == "member":
                         d = data if isinstance(data, dict) else {}
                         # Member events often carry memberCount too; use it as a fallback
-                        # so Auto Profile still has a live count between roomUser updates.
+                        # so Auto Preset still has a live count between roomUser updates.
                         self._publish_viewer_count(d)
                         user_obj = d.get("user") if isinstance(d.get("user"), dict) else {}
                         is_mod = _bool_value(
@@ -3543,8 +3543,8 @@ class RaphaelApp:
         self.twitch_status_var = tk.StringVar(value="Twitch: NOT CONFIGURED")
         self.connection_state = "OFFLINE"
         self.viewer_count = None
-        self._auto_profile_candidate = None
-        self._auto_profile_after_id = None
+        self._auto_preset_candidate = None
+        self._auto_preset_after_id = None
         self.entries = {}
         self._health_last_probe = 0.0
         self._health_remote_running = False
@@ -3884,7 +3884,7 @@ class RaphaelApp:
             "visuals": tk.StringVar(value="RUNNING" if self.settings.get("overlay_enabled", True) else "DISABLED"),
             "audio": tk.StringVar(value=str(self.settings.get("audio_output", "Default audio device"))),
             "persona": tk.StringVar(value=persona_label(self.settings)),
-            "model": tk.StringVar(value="Local deterministic"),
+            "wording": tk.StringVar(value="Persona templates"),
             "followers": tk.StringVar(value="0 this stream"),
             "readiness": tk.StringVar(value="CHECKING"),
             "readiness_detail": tk.StringVar(value="Checking local services and stream bridge…"),
@@ -3982,7 +3982,7 @@ class RaphaelApp:
 
         system = ttk.LabelFrame(body, text="CURRENT SETUP", style="Card.TLabelframe", padding=14)
         system.pack(fill="x", pady=(0, 12))
-        setup_items = (("Audio", "audio"), ("Persona", "persona"), ("Alert engine", "model"), ("Followers", "followers"))
+        setup_items = (("Audio", "audio"), ("Persona", "persona"), ("Alert wording", "wording"), ("Followers", "followers"))
         for col, (label, key) in enumerate(setup_items):
             cell = ttk.Frame(system, style="Card.TFrame")
             cell.grid(
@@ -4039,11 +4039,11 @@ class RaphaelApp:
         # Primary stream mode controls.
         stream = self._card(cfg, "STREAM MODE")
         ttk.Label(stream, text="Stream preset", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        profile_row = ttk.Frame(stream, style="Card.TFrame")
-        profile_row.grid(row=0, column=1, sticky="ew", pady=5)
-        self.profile_var = tk.StringVar(value=str(self.settings.get("stream_profile", "Normal")))
-        ttk.Combobox(profile_row, textvariable=self.profile_var, values=tuple(PROFILE_PRESETS.keys()), state="readonly", width=28).pack(side="left")
-        ttk.Button(profile_row, text="Apply", command=self.apply_profile).pack(side="left", padx=(8, 0))
+        preset_row = ttk.Frame(stream, style="Card.TFrame")
+        preset_row.grid(row=0, column=1, sticky="ew", pady=5)
+        self.preset_var = tk.StringVar(value=str(self.settings.get("stream_profile", "Normal")))
+        ttk.Combobox(preset_row, textvariable=self.preset_var, values=tuple(STREAM_PRESETS.keys()), state="readonly", width=28).pack(side="left")
+        ttk.Button(preset_row, text="Apply", command=self.apply_stream_preset).pack(side="left", padx=(8, 0))
         self.auto_profile_var = tk.BooleanVar(value=bool(self.settings.get("auto_stream_profile_enabled", True)))
         self.startup_prepare_var = tk.BooleanVar(value=bool(self.settings.get("startup_auto_prepare", True)))
         ttk.Checkbutton(stream, text="Choose stream preset automatically from live viewer count", variable=self.auto_profile_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 2))
@@ -4221,7 +4221,7 @@ class RaphaelApp:
             ("Test Privacy Boundary", self.test_privacy_diagnostic),
             ("Test Background Runtime", self.test_background_runtime_diagnostic),
             ("Test Always-On Stability", self.test_always_on_stability_diagnostic),
-            ("Test Personality", self.test_personality_diagnostic),
+            ("Test Personas", self.test_personality_diagnostic),
             ("Test Username Speech", self.test_username_speech_diagnostic),
             ("Test Event Safety", self.test_event_safety_diagnostic),
             ("Test Runtime State", self.test_runtime_diagnostic),
@@ -4251,7 +4251,7 @@ class RaphaelApp:
             ("privacy", "Privacy boundary"),
             ("background", "Tray / Windows auto-start"),
             ("always_on", "Reconnect / overload stability"),
-            ("personality", "Deterministic response style"),
+            ("personality", "Persona wording"),
             ("username", "Username speech normalization"),
             ("safety", "Event safety / priority"),
             ("runtime", "Live runtime / workers"),
@@ -4496,10 +4496,10 @@ class RaphaelApp:
         self.dashboard_vars["connection"].set(str(self.connection_state).upper() + viewer_text)
         self.dashboard_vars["viewers"].set(str(self.viewer_count) if self.viewer_count is not None else "—")
         self.dashboard_vars["uptime"].set(self._format_session_uptime())
-        profile_text = str(self.settings.get("stream_profile", "Normal"))
+        preset_text = str(self.settings.get("stream_profile", "Normal"))
         if action_allowed(self.settings, "auto_profile"):
-            profile_text += " • AUTO"
-        self.dashboard_vars["profile"].set(profile_text)
+            preset_text += " • AUTO"
+        self.dashboard_vars["profile"].set(preset_text)
         self.dashboard_vars["visuals"].set("RUNNING" if self.settings.get("overlay_enabled", True) else "DISABLED")
         selected_audio = str(self.settings.get("audio_output", "Default audio device"))
         if selected_audio != "Default audio device" and selected_audio not in self.audio.device_map:
@@ -4507,7 +4507,7 @@ class RaphaelApp:
         else:
             self.dashboard_vars["audio"].set(selected_audio)
         self.dashboard_vars["persona"].set(persona_label(self.settings))
-        self.dashboard_vars["model"].set("Deterministic • no GenAI")
+        self.dashboard_vars["wording"].set("Local persona templates")
         if "followers" in self.dashboard_vars:
             self.dashboard_vars["followers"].set(f"{int(getattr(self.pipeline, 'session_follows', 0))} this stream")
 
@@ -4583,7 +4583,7 @@ class RaphaelApp:
         ttk.Label(actions, textvariable=self.health_checked_var, style="CardMuted.TLabel").pack(side="right")
 
 
-    def _profile_for_viewers(self, count):
+    def _preset_for_viewers(self, count):
         normal_at = max(1, int(self.settings.get("auto_profile_normal_viewers", 15)))
         busy_at = max(normal_at + 1, int(self.settings.get("auto_profile_busy_viewers", 50)))
         if int(count) >= busy_at:
@@ -4592,14 +4592,14 @@ class RaphaelApp:
             return "Normal"
         return "Quiet Stream"
 
-    def _apply_profile_name(self, name, source="manual", persist=True):
-        preset = PROFILE_PRESETS.get(name)
+    def _apply_stream_preset_name(self, name, source="manual", persist=True):
+        preset = STREAM_PRESETS.get(name)
         if not preset:
             return False
         self.settings["stream_profile"] = name
         self.settings.update(preset)
         if hasattr(self, "profile_var"):
-            self.profile_var.set(name)
+            self.preset_var.set(name)
         for key, value in preset.items():
             ent = self.entries.get(key)
             if ent is not None:
@@ -4617,9 +4617,9 @@ class RaphaelApp:
         )
         return True
 
-    def apply_profile(self):
-        name = self.profile_var.get().strip() or "Normal"
-        self._apply_profile_name(name, source="manual")
+    def apply_stream_preset(self):
+        name = self.preset_var.get().strip() or "Normal"
+        self._apply_stream_preset_name(name, source="manual")
 
     def on_viewer_count(self, count):
         try:
@@ -4632,55 +4632,55 @@ class RaphaelApp:
         self.viewer_count = max(0, int(count))
         self._update_dashboard()
         self._update_local_health()
-        self._consider_auto_profile(self.viewer_count)
+        self._consider_auto_preset(self.viewer_count)
 
-    def _cancel_auto_profile_timer(self):
-        if self._auto_profile_after_id is not None:
+    def _cancel_auto_preset_timer(self):
+        if self._auto_preset_after_id is not None:
             try:
-                self.root.after_cancel(self._auto_profile_after_id)
+                self.root.after_cancel(self._auto_preset_after_id)
             except Exception:
                 pass
-            self._auto_profile_after_id = None
+            self._auto_preset_after_id = None
 
-    def _consider_auto_profile(self, count):
+    def _consider_auto_preset(self, count):
         if not action_allowed(self.settings, "auto_profile"):
-            self._auto_profile_candidate = None
-            self._cancel_auto_profile_timer()
+            self._auto_preset_candidate = None
+            self._cancel_auto_preset_timer()
             return
-        candidate = self._profile_for_viewers(count)
+        candidate = self._preset_for_viewers(count)
         current = str(self.settings.get("stream_profile", "Normal"))
         if candidate == current:
-            self._auto_profile_candidate = None
-            self._cancel_auto_profile_timer()
+            self._auto_preset_candidate = None
+            self._cancel_auto_preset_timer()
             return
-        if candidate == self._auto_profile_candidate and self._auto_profile_after_id is not None:
+        if candidate == self._auto_preset_candidate and self._auto_preset_after_id is not None:
             return
-        self._auto_profile_candidate = candidate
-        self._cancel_auto_profile_timer()
+        self._auto_preset_candidate = candidate
+        self._cancel_auto_preset_timer()
         hold = max(0.0, float(self.settings.get("auto_profile_stability_seconds", 10.0)))
         self.log.info(
             f"Auto preset candidate | viewers={int(count)} | current={current!r} | candidate={candidate!r} | stability_seconds={hold:.1f}",
             gui=False,
         )
-        self._auto_profile_after_id = self.root.after(
+        self._auto_preset_after_id = self.root.after(
             max(1, int(hold * 1000)),
-            lambda expected=candidate: self._commit_auto_profile(expected),
+            lambda expected=candidate: self._commit_auto_preset(expected),
         )
 
-    def _commit_auto_profile(self, expected):
-        self._auto_profile_after_id = None
+    def _commit_auto_preset(self, expected):
+        self._auto_preset_after_id = None
         if not action_allowed(self.settings, "auto_profile") or self.viewer_count is None:
             return
-        actual = self._profile_for_viewers(self.viewer_count)
+        actual = self._preset_for_viewers(self.viewer_count)
         if actual != expected:
-            self._auto_profile_candidate = None
-            self._consider_auto_profile(self.viewer_count)
+            self._auto_preset_candidate = None
+            self._consider_auto_preset(self.viewer_count)
             return
         if str(self.settings.get("stream_profile", "Normal")) == expected:
-            self._auto_profile_candidate = None
+            self._auto_preset_candidate = None
             return
-        self._auto_profile_candidate = None
-        self._apply_profile_name(expected, source=f"automatic viewer count {self.viewer_count}")
+        self._auto_preset_candidate = None
+        self._apply_stream_preset_name(expected, source=f"automatic viewer count {self.viewer_count}")
 
     def open_data_folder(self):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -4841,7 +4841,7 @@ class RaphaelApp:
 
     def save_config(self):
         try:
-            old_profile = str(self.settings.get("stream_profile", "Normal"))
+            old_preset = str(self.settings.get("stream_profile", "Normal"))
             updated = dict(self.settings)
             for key, ent in self.entries.items():
                 updated[key] = self._typed(key, ent.get().strip())
@@ -4858,8 +4858,8 @@ class RaphaelApp:
             updated["allow_gift_announcements"] = bool(self.gift_allowed_var.get())
             updated["announce_moderator_joins"] = bool(self.moderator_join_var.get())
             updated["startup_auto_prepare"] = bool(self.startup_prepare_var.get())
-            updated["stream_profile"] = self.profile_var.get().strip() if self.profile_var.get().strip() in PROFILE_PRESETS else "Normal"
-            profile_changed = old_profile != updated["stream_profile"]
+            updated["stream_profile"] = self.preset_var.get().strip() if self.preset_var.get().strip() in STREAM_PRESETS else "Normal"
+            preset_changed = old_preset != updated["stream_profile"]
             updated["tikfinity_idle_retry_max_seconds"] = max(3.0, min(120.0, float(updated.get("tikfinity_idle_retry_max_seconds", 30.0))))
             updated["speech_volume"] = max(0.0, min(1.0, float(updated.get("speech_volume", 1.0))))
             updated["speech_gain_db"] = max(0.0, min(12.0, float(updated.get("speech_gain_db", 4.5))))
@@ -4900,14 +4900,14 @@ class RaphaelApp:
             if not self._force_exit:
                 if updated.get("tray_enabled", True): self.tray.start()
                 else: self.tray.stop()
-            if profile_changed:
-                for key, value in PROFILE_PRESETS.get(updated["stream_profile"], {}).items():
+            if preset_changed:
+                for key, value in STREAM_PRESETS.get(updated["stream_profile"], {}).items():
                     ent = self.entries.get(key)
                     if ent is not None:
                         ent.delete(0, "end"); ent.insert(0, str(value))
             self._update_dashboard()
             if self.viewer_count is not None:
-                self._consider_auto_profile(self.viewer_count)
+                self._consider_auto_preset(self.viewer_count)
             effects = voice_effects(updated)
             self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
         except Exception as exc:
@@ -5824,8 +5824,8 @@ class RaphaelApp:
             value = str(state).upper()
             if value == "OFFLINE":
                 self.viewer_count = None
-                self._auto_profile_candidate = None
-                self._cancel_auto_profile_timer()
+                self._auto_preset_candidate = None
+                self._cancel_auto_preset_timer()
             self.connection_var.set(f"TikFinity: {value}")
             if hasattr(self, "connection_pill"):
                 if value == "ONLINE":
@@ -6048,7 +6048,7 @@ class RaphaelApp:
         self._diagnostic_running = True; self._diagnostic_results = {}
         self._diagnostic_run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
         run_id = self._diagnostic_run_id; selected = tuple(selected)
-        labels = {"application":"Application", "privacy":"Privacy Boundary", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Deterministic Style", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Startup Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
+        labels = {"application":"Application", "privacy":"Privacy Boundary", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Persona Wording", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Startup Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
         functions = {"application":self._diag_test_application, "privacy":self._diag_test_privacy_boundary, "background":self._diag_test_background_runtime, "always_on":self._diag_test_always_on_stability, "personality":self._diag_test_personality, "username":self._diag_test_username_speech, "safety":self._diag_test_event_safety, "runtime":self._diag_test_runtime, "startup":self._diag_test_startup_readiness, "bridge":self._diag_test_stream_bridge, "audio":self._diag_test_audio, "voice":self._diag_test_voice, "tts_resilience":self._diag_test_tts_resilience, "visual":self._diag_test_visual, "event":self._diag_test_event, "queue":self._diag_test_queue}
         safe_selected = tuple(k for k in selected if k in functions)
         for key in labels:
