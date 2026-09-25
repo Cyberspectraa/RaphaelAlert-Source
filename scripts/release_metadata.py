@@ -60,6 +60,22 @@ def build_release(version: str, installer: Path, latest_version: str | None,
                       '- The owner-tested installer passed local upgrade, follow-test speech/overlay, restart and 17 built-in diagnostics.',
                       '- Genuine incoming live Twitch event delivery remains unverified; a local test is not proof of a real event.',
                       '- Rollback and uninstall were not exercised during pre-release testing.'])
+    elif version == '4.50.0':
+        notes.extend(['', 'What is new in v4.50.0:',
+                      '- Added unified assistant personas: Default, Raphael and Hyperactive Robot.',
+                      '- Added Precise, Balanced and Characterful persona expression across TikTok and Twitch alerts.',
+                      '- Persona selection now controls alert wording, voice behaviour, voice processing and capture visual automatically.',
+                      '- Added Light, Dark, System and Raphael application appearance modes.',
+                      '- Added Default persona Female/Male voice selection using modern Windows voices, plus Windows UK voice setup and refresh controls.',
+                      '- Tuned Hyperactive Robot toward a lighter, forward male comic-robot voice with original dialogue and restrained robot processing.',
+                      '- Added the official Raphael application icon across the EXE, title bar, taskbar, tray and installer.',
+                      '- Fixed voice-reactive visual movement, the native Windows title-bar icon and disabled update-button styling.',
+                      '- Returned Raphael to a single-user settings model with safe migration from temporary private v4.50 profile builds.',
+                      '', 'Testing and limitations:',
+                      '- The owner tested the private v4.50 Windows candidate, including persona switching, persona visuals and voice-reactive movement.',
+                      '- Private CI unit tests, Windows build checks, source audit and Windows Defender runner scanning passed before release preparation.',
+                      '- Genuine incoming live Twitch event delivery remains unverified; local tests are not proof of a real incoming event.',
+                      '- Rollback and uninstall were not re-exercised specifically for v4.50.0.'])
     notes.extend(['', f'Installer SHA-256: {sha}'])
     return {'tag': f'v{version}', 'asset_name': expected_name, 'size': size,
             'sha256': sha, 'body': '\n'.join(notes)}
@@ -79,6 +95,7 @@ def main() -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(metadata, indent=2), encoding='utf-8')
     print(f"Prepared metadata for {metadata['tag']} (installer SHA-256: {metadata['sha256']})")
+
 
 if __name__ == '__main__':
     main()

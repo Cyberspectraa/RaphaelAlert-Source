@@ -37,6 +37,29 @@ class ReleaseMetadataTests(unittest.TestCase):
                     self.assertIn(text, metadata['body'])
             self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
 
+    def test_v450_notes_cover_personas_voice_visuals_and_limitations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installer = Path(tmp) / 'Raphael-Setup-4.50.0.exe'
+            installer.write_bytes(b'v450 installer fixture only')
+            metadata = build_release('4.50.0', installer, '4.49.2', {})
+            for text in (
+                'Default, Raphael and Hyperactive Robot',
+                'Precise, Balanced and Characterful',
+                'Light, Dark, System and Raphael',
+                'Female/Male voice selection',
+                'modern Windows voices',
+                'official Raphael application icon',
+                'voice-reactive visual movement',
+                'single-user settings model',
+                'owner tested the private v4.50 Windows candidate',
+                'live Twitch event delivery remains unverified',
+                'Rollback and uninstall were not re-exercised specifically for v4.50.0',
+            ):
+                with self.subTest(text=text):
+                    self.assertIn(text, metadata['body'])
+            self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
+            self.assertNotIn('RaphaelAlert-Source', metadata['body'])
+
     def test_disallows_duplicate_older_invalid_or_wrong_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             installer = Path(tmp) / 'Raphael-Setup-4.49.1.exe'

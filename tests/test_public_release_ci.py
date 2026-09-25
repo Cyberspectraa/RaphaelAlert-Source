@@ -34,35 +34,64 @@ class ReleaseBoundaryTests(unittest.TestCase):
         self.assertIn('actions/download-artifact@v4', publish)
         self.assertLess(publish.index('Verify private build run'), publish.index('scripts.publish_release'))
 
-    def test_v4492_publisher_accepts_only_the_owner_tested_feature_run(self):
+    def test_candidate_builds_only_the_committed_requested_version(self):
+        build = BUILD.read_text(encoding='utf-8')
+        for required in (
+            'Application source version does not exactly match requested release version',
+            'Installer default version does not exactly match requested release version',
+            'no version rewriting performed',
+            'Raphael-Setup-$env:RELEASE_VERSION.exe',
+            'release/release.json',
+            'release/SHA256.txt',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, build)
+        self.assertNotIn('.Replace($original', build)
+        self.assertNotIn('VERSION = \"4.48.0\"', build)
+
+    def test_publisher_accepts_only_successful_private_candidate_from_exact_current_main(self):
         publish = PUBLISH.read_text(encoding='utf-8')
         for required in (
-            '36078532033',  # the actual installer candidate run the owner downloaded
-            'fd7e3966b5eb17fca0dbf6deb5f59bae3bfdd2a2',
-            'feature/v4.49.2-twitch-integration',
-            '.github/workflows/windows-installer-candidate.yml',
-            'Raphael-Installer-Candidate-UNVERIFIED-4.49.2',
-            "'event':'pull_request'", "'conclusion':'success'", "'status':'completed'",
-            "'head_sha'", "'head_branch'", "'head_repository'", "'repository'",
-            "'workflow_id'", "'run_attempt'", "'id'",
+            '366289482',
+            "'event':'workflow_dispatch'",
+            "'conclusion':'success'",
+            "'status':'completed'",
+            "'head_branch':'main'",
+            "'.github/workflows/windows-public-release.yml'",
+            "'Raphael private release candidate (no publication)'",
+            "'head_sha'",
+            'PUBLISH_SHA',
+            "'head_repository'",
+            "'repository'",
+            "'workflow_id'",
+            "'id'",
+            'Raphael-Approval-Pending-${{ inputs.release_version }}',
         ):
             with self.subTest(required=required):
                 self.assertIn(required, publish)
-        self.assertNotIn('Raphael-Approval-Pending-${{ inputs.release_version }}', publish)
         self.assertNotIn('scripts/build-windows.ps1', publish)
         self.assertNotIn('ISCC.exe', publish)
 
-    def test_publisher_fails_closed_on_unapproved_file_and_never_rebuilds_it(self):
+    def test_publisher_fails_closed_on_unapproved_file_metadata_or_approval(self):
         publish = PUBLISH.read_text(encoding='utf-8')
-        for required in ('approved_sha256', 'approved_size', 'approval_phrase',
-                         'SHA256.txt', 'hashlib.sha256', 'stat().st_size',
-                         'Raphael-Setup-4.49.2.exe', 'release/release.json',
-                         'scripts.release_metadata', '4.49.2'):
+        for required in (
+            'approved_sha256',
+            'approved_size',
+            'approval_phrase',
+            'PUBLISH V$RELEASE_VERSION EXACT INSTALLER',
+            'SHA256.txt',
+            'hashlib.sha256',
+            'stat().st_size',
+            'release.json',
+            "metadata.get('tag')",
+            "metadata.get('asset_name')",
+            "metadata.get('size')",
+            "metadata.get('sha256')",
+            "body.count('Installer SHA-256:')",
+        ):
             with self.subTest(required=required):
                 self.assertIn(required, publish)
-        self.assertLess(publish.index('Validate the exact owner-approved installer'),
-                        publish.index('scripts.release_metadata'))
-        self.assertLess(publish.index('scripts.release_metadata'),
+        self.assertLess(publish.index('Validate the exact owner-approved installer and metadata'),
                         publish.index('scripts.publish_release'))
 
 

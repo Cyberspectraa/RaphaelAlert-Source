@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Next stable semantic version, e.g. 4.49.1'
+        description: 'Stable semantic version already present in source, e.g. 4.50.0'
         required: true
         type: string
 permissions:
@@ -25,18 +25,18 @@ jobs:
         with:
           python-version: '3.13'
           architecture: x64
-      - name: Validate version and stage release build
+      - name: Validate exact source and installer version
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RELEASE_VERSION.Length -gt 32 -or $env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unsupported stable release version' }
-          if ([version]$env:RELEASE_VERSION -le [version]'4.49.0') { throw 'Release must be newer than working 4.49.0 baseline' }
-          $path = 'raphael/app.py'
-          $original = 'VERSION = "4.48.0"'
-          $body = Get-Content -Path $path -Raw -Encoding utf8
-          if (($body -split [regex]::Escape($original)).Count -ne 2) { throw 'Baseline app version changed: release staging must be reviewed' }
-          [System.IO.File]::WriteAllText((Resolve-Path $path).Path, $body.Replace($original, "VERSION = `"$env:RELEASE_VERSION`""), (New-Object System.Text.UTF8Encoding($false)))
-          Write-Host "Staged private candidate v$env:RELEASE_VERSION in the checked-out runner only"
+          $source = Get-Content -Path 'raphael/app.py' -Raw -Encoding utf8
+          $expectedVersionLine = "VERSION = `"$env:RELEASE_VERSION`""
+          if (($source -split [regex]::Escape($expectedVersionLine)).Count -ne 2) { throw 'Application source version does not exactly match requested release version' }
+          $installerSpec = Get-Content -Path 'packaging/Raphael.iss' -Raw -Encoding utf8
+          $expectedInstallerVersion = "#define MyAppVersion `"$env:RELEASE_VERSION`""
+          if (($installerSpec -split [regex]::Escape($expectedInstallerVersion)).Count -ne 2) { throw 'Installer default version does not exactly match requested release version' }
+          Write-Host "Validated committed source as Raphael v$env:RELEASE_VERSION; no version rewriting performed."
       - name: Build candidate and run source audit and tests
         shell: pwsh
         run: ./scripts/build-windows.ps1
@@ -49,7 +49,7 @@ jobs:
           Start-MpScan -ScanType CustomScan -ScanPath $app
           $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael' })
           if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected the app; release blocked' }
-          Write-Host 'Runner scan completed without reported Raphael detections; owner-machine testing still required.'
+          Write-Host 'Runner scan completed without reported Raphael detections; owner-machine testing is still the final approval gate.'
       - name: Compile conventional installer
         shell: pwsh
         run: |
@@ -70,6 +70,9 @@ jobs:
           Start-MpScan -ScanType CustomScan -ScanPath $installer
           $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -contains "file:_$installer" -or $_.Resources -match 'Raphael-Setup-' })
           if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected installer; release blocked' }
+          $digest = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path 'release/SHA256.txt' -Value "$digest  Raphael-Setup-$env:RELEASE_VERSION.exe" -Encoding ascii
+          Write-Host "Installer SHA-256: $digest"
           Write-Host "Installer signature status: $((Get-AuthenticodeSignature -FilePath $installer).Status)"
           Write-Host 'No matching runner detections; this is not a guarantee of safety.'
       - name: Prepare exact-file release metadata
@@ -85,5 +88,6 @@ jobs:
           path: |
             release/Raphael-Setup-${{ inputs.release_version }}.exe
             release/release.json
+            release/SHA256.txt
           if-no-files-found: error
           retention-days: 7
