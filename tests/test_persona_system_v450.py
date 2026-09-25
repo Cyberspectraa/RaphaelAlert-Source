@@ -42,12 +42,12 @@ class PersonaSystemTests(unittest.TestCase):
     def test_every_persona_has_its_own_visual_and_voice_processing(self):
         self.assertEqual(persona_visual_profile("default"), "clean_orb")
         self.assertEqual(persona_visual_profile("raphael"), "raphael_seal")
-        self.assertEqual(persona_visual_profile("hyperactive_robot"), "robot_hud")
+        self.assertEqual(persona_visual_profile("hyperactive_robot"), "clean_orb_robot")
         self.assertNotEqual(voice_effects("default"), voice_effects("raphael"))
         self.assertNotEqual(voice_effects("raphael"), voice_effects("hyperactive_robot"))
-        self.assertNotEqual(visual_motion("default"), visual_motion("hyperactive_robot"))
+        self.assertEqual(visual_motion("default"), visual_motion("hyperactive_robot"))
 
-    def test_default_and_robot_renderers_are_distinct_and_draw(self):
+    def test_robot_reuses_default_geometry_with_its_own_palette(self):
         default_canvas = FakeCanvas()
         robot_canvas = FakeCanvas()
         DefaultVisualRenderer().draw(
@@ -61,11 +61,13 @@ class PersonaSystemTests(unittest.TestCase):
             scale=1.0, reveal=1.0, speaking_mix=1.0,
         )
         self.assertGreater(len(default_canvas.items), 5)
-        self.assertGreater(len(robot_canvas.items), 5)
-        self.assertNotEqual(
+        self.assertEqual(
             [item[0] for item in default_canvas.items],
             [item[0] for item in robot_canvas.items],
         )
+        default_colours = [item[2].get("outline") or item[2].get("fill") for item in default_canvas.items]
+        robot_colours = [item[2].get("outline") or item[2].get("fill") for item in robot_canvas.items]
+        self.assertNotEqual(default_colours, robot_colours)
 
 
 class PersonaAppCleanupTests(unittest.TestCase):
