@@ -64,7 +64,7 @@ jobs:
           import json, os, pathlib
           run=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'raphael-source-run.json').read_text(encoding='utf-8'))
           requirements={
-              'workflow_id':366289482,
+              'workflow_id':366369838,
               'event':'workflow_dispatch',
               'status':'completed',
               'conclusion':'success',
