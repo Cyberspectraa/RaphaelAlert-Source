@@ -283,51 +283,81 @@ def compose_twitch_persona(
     user = str(user or "Viewer").strip() or "Viewer"
     count = max(1, int(count or 1))
     title = str(reward_title or "a channel point reward").strip() or "a channel point reward"
+    sub_noun = "subscription" if count == 1 else "subscriptions"
+    viewer_noun = "viewer" if count == 1 else "viewers"
 
     if persona == "hyperactive_robot":
+        if expression == "Precise":
+            if category == "follow":
+                return f"Twitch follow detected: {user}."
+            if category == "subscription":
+                return f"Twitch subscription: {user}."
+            if category == "gift_subscription":
+                return f"{user} gifted {count} Twitch {sub_noun}."
+            if category == "raid":
+                return f"Raid detected: {user} with {count} {viewer_noun}."
+            if category == "cheer":
+                return f"{user} cheered {count} Bits."
+            return f"{user} redeemed {title}."
         if category == "follow":
-            return f"Twitch follower detected! {user}, welcome aboard!"
+            line = f"Twitch follower detected! {user}, welcome aboard!"
+            return line + (" Popularity sensors rising!" if expression == "Characterful" else "")
         if category == "subscription":
-            return f"Subscription acquired! {user} subscribed on Twitch! Excellent!"
+            line = f"Subscription acquired! {user} subscribed on Twitch! Excellent!"
+            return line + (" The subscription counter is extremely pleased." if expression == "Characterful" else "")
         if category == "gift_subscription":
-            noun = "subscription" if count == 1 else "subscriptions"
-            return f"Whoa! {user} gifted {count} Twitch {noun}! Heroic!"
+            line = f"Whoa! {user} gifted {count} Twitch {sub_noun}! Heroic!"
+            return line + (" Generosity circuits overloaded!" if expression == "Characterful" else "")
         if category == "raid":
-            noun = "viewer" if count == 1 else "viewers"
-            return f"Incoming raid! {user} brought {count} {noun}! Everybody look busy!"
+            line = f"Incoming raid! {user} brought {count} {viewer_noun}! Everybody look busy!"
+            return line + (" I was definitely prepared for this." if expression == "Characterful" else "")
         if category == "cheer":
-            return f"Bits detected! {user} cheered {count} Bits! My circuits approve!"
-        return f"Button pressed! {user} redeemed {title} on Twitch!"
+            line = f"Bits detected! {user} cheered {count} Bits! My circuits approve!"
+            return line + (" Maximum approval achieved!" if expression == "Characterful" else "")
+        line = f"Button pressed! {user} redeemed {title} on Twitch!"
+        return line + (" Excellent button-pressing technique." if expression == "Characterful" else "")
 
     if persona == "default":
         if category == "follow":
-            return f"{user} followed on Twitch. Welcome!"
+            line = f"{user} followed on Twitch."
+            return line if expression == "Precise" else line + (" Great to have you here!" if expression == "Characterful" else " Welcome!")
         if category == "subscription":
-            return f"{user} subscribed on Twitch. Thank you!"
+            line = f"{user} subscribed on Twitch."
+            return line if expression == "Precise" else line + (" Thanks for the support!" if expression == "Characterful" else " Thank you!")
         if category == "gift_subscription":
-            noun = "subscription" if count == 1 else "subscriptions"
-            return f"{user} gifted {count} Twitch {noun}. Thank you!"
+            line = f"{user} gifted {count} Twitch {sub_noun}."
+            return line if expression == "Precise" else line + (" Thanks for supporting the community!" if expression == "Characterful" else " Thank you!")
         if category == "raid":
-            noun = "viewer" if count == 1 else "viewers"
-            return f"{user} raided with {count} {noun}. Welcome!"
+            line = f"{user} raided with {count} {viewer_noun}."
+            return line if expression == "Precise" else line + (" Thanks for bringing everyone over!" if expression == "Characterful" else " Welcome!")
         if category == "cheer":
-            return f"{user} cheered {count} Bits on Twitch. Thank you!"
-        return f"{user} redeemed {title} on Twitch."
+            line = f"{user} cheered {count} Bits on Twitch."
+            return line if expression == "Precise" else line + " Thank you!"
+        line = f"{user} redeemed {title} on Twitch."
+        return line if expression != "Characterful" else line + " Enjoy!"
 
     if category == "follow":
         tail = f"Twitch follow from {user}."
     elif category == "subscription":
         tail = f"{user} subscribed on Twitch."
     elif category == "gift_subscription":
-        tail = f"{user} gifted {count} Twitch subscription" + ("s." if count != 1 else ".")
+        tail = f"{user} gifted {count} Twitch {sub_noun}."
     elif category == "raid":
-        tail = f"{user} raided with {count} viewer" + ("s." if count != 1 else ".")
+        tail = f"{user} raided with {count} {viewer_noun}."
     elif category == "cheer":
         tail = f"{user} cheered {count} Bits on Twitch."
     else:
         tail = f"{user} redeemed {title} on Twitch."
-    if expression == "Characterful" and category in {"subscription", "gift_subscription", "cheer"}:
-        tail += " Contribution acknowledged."
+
+    if expression == "Characterful":
+        if category in {"subscription", "gift_subscription", "cheer"}:
+            tail += " Contribution acknowledged."
+        elif category == "raid":
+            tail += " Incoming audience registered."
+        elif category == "follow":
+            tail += " Welcome."
+        elif category == "redemption":
+            tail += " Request registered."
     return "Notice. " + tail
 
 
