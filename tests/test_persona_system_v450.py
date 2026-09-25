@@ -1,0 +1,107 @@
+"""v4.50 persona system contract: speech, voice processing and visuals stay coherent."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "raphael"))
+
+from personas import (
+    PERSONA_EXPRESSIONS,
+    persona_expression,
+    persona_visual_profile,
+    voice_effects,
+    visual_motion,
+)
+from persona_visuals import DefaultVisualRenderer, HyperactiveRobotRenderer
+
+
+class FakeCanvas:
+    def __init__(self):
+        self.items = []
+
+    def _add(self, kind, *args, **kwargs):
+        self.items.append((kind, args, kwargs))
+        return len(self.items)
+
+    def create_oval(self, *args, **kwargs): return self._add("oval", *args, **kwargs)
+    def create_arc(self, *args, **kwargs): return self._add("arc", *args, **kwargs)
+    def create_line(self, *args, **kwargs): return self._add("line", *args, **kwargs)
+    def create_polygon(self, *args, **kwargs): return self._add("polygon", *args, **kwargs)
+    def create_rectangle(self, *args, **kwargs): return self._add("rectangle", *args, **kwargs)
+    def create_text(self, *args, **kwargs): return self._add("text", *args, **kwargs)
+
+
+class PersonaSystemTests(unittest.TestCase):
+    def test_expression_setting_is_persona_generic(self):
+        self.assertEqual(PERSONA_EXPRESSIONS, ("Precise", "Balanced", "Characterful"))
+        self.assertEqual(persona_expression({"persona_expression": "characterful"}), "Characterful")
+        # Private builds before this cleanup used the old Raphael-only key.
+        self.assertEqual(persona_expression({"raphael_personality_mode": "Precise"}), "Precise")
+
+    def test_every_persona_has_its_own_visual_and_voice_processing(self):
+        self.assertEqual(persona_visual_profile("default"), "clean_orb")
+        self.assertEqual(persona_visual_profile("raphael"), "raphael_seal")
+        self.assertEqual(persona_visual_profile("hyperactive_robot"), "robot_hud")
+        self.assertNotEqual(voice_effects("default"), voice_effects("raphael"))
+        self.assertNotEqual(voice_effects("raphael"), voice_effects("hyperactive_robot"))
+        self.assertNotEqual(visual_motion("default"), visual_motion("hyperactive_robot"))
+
+    def test_default_and_robot_renderers_are_distinct_and_draw(self):
+        default_canvas = FakeCanvas()
+        robot_canvas = FakeCanvas()
+        DefaultVisualRenderer().draw(
+            default_canvas, size=420, state="speaking", now=1.0,
+            angle_degrees=20, inner_angle_degrees=-6, audio_level=0.5,
+            scale=1.0, reveal=1.0, speaking_mix=1.0,
+        )
+        HyperactiveRobotRenderer().draw(
+            robot_canvas, size=420, state="speaking", now=1.0,
+            angle_degrees=20, inner_angle_degrees=-6, audio_level=0.5,
+            scale=1.0, reveal=1.0, speaking_mix=1.0,
+        )
+        self.assertGreater(len(default_canvas.items), 5)
+        self.assertGreater(len(robot_canvas.items), 5)
+        self.assertNotEqual(
+            [item[0] for item in default_canvas.items],
+            [item[0] for item in robot_canvas.items],
+        )
+
+
+class PersonaAppCleanupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = (ROOT / "raphael" / "app.py").read_text(encoding="utf-8")
+        cls.config = (ROOT / "config" / "settings.json").read_text(encoding="utf-8")
+
+    def test_retired_independent_visual_identity_is_gone(self):
+        self.assertNotIn('"visual_theme"', self.config)
+        self.assertNotIn("Great Sage", self.app)
+        self.assertNotIn("visual_theme_var", self.app)
+        self.assertNotIn("_visual_theme_changed", self.app)
+
+    def test_raphael_only_speech_switches_are_not_user_settings(self):
+        for retired in (
+            '"notice_enabled"',
+            '"formal_identification"',
+            '"raphael_personality_mode"',
+            '"echo_enabled"',
+            '"echo_delay_ms"',
+            '"echo_mix"',
+            '"echo_decay"',
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, self.config)
+        self.assertNotIn("Use ‘Notice.’ introduction", self.app)
+        self.assertNotIn("The individual known as", self.app)
+        self.assertNotIn("Voice processing / echo", self.app)
+
+    def test_visual_ui_is_persona_generic(self):
+        self.assertIn("Enable Persona Visual", self.app)
+        self.assertIn("Persona Visuals", self.app)
+        self.assertNotIn("Raphael Visuals", self.app)
+        self.assertNotIn("Raphael visual", self.app)
+
+
+if __name__ == "__main__":
+    unittest.main()
