@@ -50,6 +50,16 @@ def build_release(version: str, installer: Path, latest_version: str | None,
         notes.append(f'Build date: {date}')
     if count:
         notes.append(f'Automated tests: {count}')
+    if version == '4.49.2':
+        notes.extend(['', 'What is new in v4.49.2:',
+                      '- Connect Twitch alongside TikFinity using browser-assisted sign-in.',
+                      '- Enable individual Twitch alerts for follows, subscriptions, gifted subscriptions, incoming raids and Cheers/Bits.',
+                      '- Twitch alerts share the existing Raphael speech and visual alert queue.',
+                      '- Custom channel-point rewards require an eligible channel and explicit selection; they were unavailable on the account used for pre-release tests.',
+                      '', 'Testing and limitations:',
+                      '- The owner-tested installer passed local upgrade, follow-test speech/overlay, restart and 17 built-in diagnostics.',
+                      '- Genuine incoming live Twitch event delivery remains unverified; a local test is not proof of a real event.',
+                      '- Rollback and uninstall were not exercised during pre-release testing.'])
     notes.extend(['', f'Installer SHA-256: {sha}'])
     return {'tag': f'v{version}', 'asset_name': expected_name, 'size': size,
             'sha256': sha, 'body': '\n'.join(notes)}
