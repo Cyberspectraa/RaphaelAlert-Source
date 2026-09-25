@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/windows-installer-candidate.yml'
+      - 'tests/test_twitch_controller.py'
 permissions:
   contents: read
 jobs:
