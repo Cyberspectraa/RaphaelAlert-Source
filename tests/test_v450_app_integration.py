@@ -1,4 +1,4 @@
-"""v4.50 app integration contract for user profiles and neutral UI appearance."""
+"""v4.50 app integration contract for single-user personas and UI appearance."""
 from pathlib import Path
 import unittest
 
@@ -11,35 +11,41 @@ class V450AppIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = APP.read_text(encoding="utf-8")
 
-    def test_app_is_v450_and_uses_profile_store_for_settings_and_twitch_login(self):
+    def test_app_is_v450_and_returns_to_single_user_storage(self):
         self.assertIn('VERSION = "4.50.0"', self.text)
-        self.assertIn("from profiles import ProfileStore", self.text)
-        self.assertIn("PROFILE_STORE.active_settings_path()", self.text)
-        self.assertIn("PROFILE_STORE.active_credentials_path()", self.text)
-        self.assertNotIn('CredentialStore(DATA_DIR / "twitch_oauth.dpapi")', self.text)
+        self.assertIn("from single_user_state import SingleUserState", self.text)
+        self.assertIn('CredentialStore(DATA_DIR / "twitch_oauth.dpapi")', self.text)
+        self.assertNotIn("ProfileStore", self.text)
+        self.assertNotIn("PROFILE_STORE", self.text)
+        self.assertNotIn("active_user_profile", self.text)
 
-    def test_gui_exposes_user_profile_and_global_appearance_controls(self):
+    def test_gui_exposes_personas_and_global_appearance_controls(self):
         for token in (
-            "USER PROFILE",
-            "New Profile",
-            "Duplicate",
-            "Rename",
-            "Delete",
             "ASSISTANT PERSONA",
             "Default",
             "Raphael",
             "Hyperactive Robot",
+            "Apply Persona",
             "APPEARANCE",
             "Light",
             "Dark",
             "System",
-            "switch_user_profile",
             "set_application_theme",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, self.text)
+        for retired in (
+            "USER PROFILE",
+            "Switch Profile",
+            "New Profile",
+            "Duplicate",
+            "Rename",
+            "Delete",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, self.text)
 
-    def test_assistant_persona_is_saved_per_user_profile(self):
+    def test_assistant_persona_is_saved_in_single_user_settings(self):
         self.assertIn('"assistant_persona": "default"', self.text)
         self.assertIn("persona_id_from_label(self.persona_var.get())", self.text)
         self.assertIn("persona_label(self.settings)", self.text)
@@ -51,10 +57,10 @@ class V450AppIntegrationTests(unittest.TestCase):
         self.assertIn("Choose stream preset automatically from live viewer count", self.text)
         self.assertNotIn('text="Profile", style="Card.TLabel"', self.text)
 
-    def test_header_uses_active_profile_name_instead_of_hardcoded_raphael(self):
-        self.assertIn("self.active_user_profile", self.text)
-        self.assertIn("self.profile_title_var", self.text)
-        self.assertNotIn('text="RAPHAEL", style="Title.TLabel"', self.text)
+    def test_header_tracks_persona_not_user_profile(self):
+        self.assertIn("self.persona_title_var", self.text)
+        self.assertIn("persona_label(self.settings).upper()", self.text)
+        self.assertNotIn("self.profile_title_var", self.text)
 
 
 if __name__ == "__main__":
