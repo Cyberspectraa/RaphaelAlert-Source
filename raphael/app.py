@@ -49,6 +49,12 @@ from windows_voice_setup import (
     install_uk_tts_capability,
     open_speech_settings,
 )
+from windows_modern_tts import (
+    available as modern_tts_available,
+    inventory as modern_voice_inventory,
+    choose_installed_voice as choose_modern_voice,
+    synthesize_to_wav as modern_synthesize_to_wav,
+)
 
 try:
     import numpy as np
@@ -2177,7 +2183,7 @@ class OperatorCancelled(RuntimeError):
 
 
 class WindowsSpeech:
-    """Windows SAPI renderer with bounded live-cycle recovery and telemetry."""
+    """Windows speech renderer with modern OneCore voices plus SAPI fallback."""
 
     def __init__(self, settings, audio: AudioRouter, log: AppLog, state_cb):
         self.settings = settings
@@ -2384,7 +2390,26 @@ class WindowsSpeech:
         # Tuned around the user's preferred midpoint: 175 => SAPI Rate +1.
         return max(-10, min(10, int(round((pace - 160) / 15.0))))
 
+    def _uses_modern_windows_tts(self):
+        return normalize_persona(self.settings) in ("default", "hyperactive_robot")
+
     def probe_voice(self):
+        if self._uses_modern_windows_tts() and modern_tts_available():
+            try:
+                voice = choose_modern_voice(
+                    voice_gender_preference(self.settings),
+                    preferred_names=voice_preferences(self.settings),
+                    preferred_language="en-GB",
+                )
+                if voice is None:
+                    wanted = voice_gender_preference(self.settings) or "requested"
+                    return False, f"No modern Windows {wanted} voice detected"
+                desc = str(getattr(voice, "display_name", "") or getattr(voice, "description", "") or "Unknown")
+                self.last_voice_desc = desc
+                return True, desc
+            except Exception as exc:
+                self.log.warning(f"Modern Windows voice probe failed | error={exc!r}", gui=False)
+
         try:
             import pythoncom
             import win32com.client
@@ -2400,7 +2425,13 @@ class WindowsSpeech:
             return False, repr(exc)
 
     def installed_voice_inventory(self):
-        """Return installed SAPI voice descriptions grouped by detected gender."""
+        """Return the voice inventory Raphael can actually use for persona gender selection."""
+        if modern_tts_available():
+            try:
+                return modern_voice_inventory()
+            except Exception as exc:
+                self.log.warning(f"Modern Windows voice inventory failed | error={exc!r}", gui=False)
+
         inventory = {"Female": [], "Male": [], "Unknown": []}
         try:
             import pythoncom
@@ -2428,6 +2459,36 @@ class WindowsSpeech:
         return inventory
 
     def _render_wav(self, text, target):
+        if self._uses_modern_windows_tts() and modern_tts_available():
+            base_pace = int(self.settings.get("speech_rate", 172))
+            pace = max(120, min(220, base_pace + pace_offset(self.settings)))
+            volume = max(0.0, min(1.0, float(self.settings.get("speech_volume", 1.0))))
+            try:
+                info = modern_synthesize_to_wav(
+                    text,
+                    target,
+                    desired_gender=voice_gender_preference(self.settings),
+                    preferred_names=voice_preferences(self.settings),
+                    pace=pace,
+                    volume=volume,
+                    preferred_language="en-GB",
+                )
+                self.last_voice_desc = info.get("name") or "Windows voice"
+                self.log.info(
+                    f"TTS render complete | engine='Windows.Media.SpeechSynthesis' | "
+                    f"persona={persona_label(self.settings)!r} | voice={self.last_voice_desc!r} | "
+                    f"gender={info.get('gender')!r} | language={info.get('language')!r} | "
+                    f"base_pace={base_pace} | effective_pace={pace} | bytes={target.stat().st_size}",
+                    gui=False,
+                )
+                return
+            except Exception as exc:
+                self.log.warning(
+                    f"Modern Windows TTS failed; falling back to SAPI | persona={persona_label(self.settings)!r} | "
+                    f"error={exc!r}",
+                    gui=False,
+                )
+
         import pythoncom
         import win32com.client
         pythoncom.CoInitialize()
@@ -5185,10 +5246,11 @@ class RaphaelApp:
             female = len(inventory.get("Female", []))
             male = len(inventory.get("Male", []))
             unknown = len(inventory.get("Unknown", []))
+            engine = "Modern Windows TTS" if modern_tts_available() else "Legacy SAPI fallback"
             summary = (
                 f"Windows voices: Female {female} • Male {male}"
                 + (f" • Unknown {unknown}" if unknown else "")
-                + f" • UK TTS feature: {capability}"
+                + f" • {engine} • UK TTS feature: {capability}"
             )
             def apply():
                 if var is not None:
@@ -5248,7 +5310,7 @@ class RaphaelApp:
                 if ok:
                     messagebox.showinfo(
                         "Windows voices",
-                        detail + "\n\nIf the new voice is not visible immediately, restart Raphael once.",
+                        detail + "\n\nRaphael now reads the modern Windows voice list. If the new voice is not visible immediately, restart Raphael once.",
                         parent=self.root,
                     )
                 else:
