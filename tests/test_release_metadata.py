@@ -24,6 +24,19 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertNotIn('RaphaelAlert-Source', metadata['body'])
             self.assertNotIn(str(tmp), metadata['body'])
 
+    def test_v4492_notes_disclose_features_and_unverified_live_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installer = Path(tmp) / 'Raphael-Setup-4.49.2.exe'
+            installer.write_bytes(b'installer fixture only')
+            metadata = build_release('4.49.2', installer, '4.49.1', {})
+            for text in ('Twitch', 'TikFinity', 'follows', 'subscriptions',
+                         'gifted subscriptions', 'incoming raids', 'Cheers/Bits',
+                         'live Twitch event delivery remains unverified',
+                         'channel-point rewards', 'Rollback and uninstall were not exercised'):
+                with self.subTest(text=text):
+                    self.assertIn(text, metadata['body'])
+            self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
+
     def test_disallows_duplicate_older_invalid_or_wrong_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             installer = Path(tmp) / 'Raphael-Setup-4.49.1.exe'
