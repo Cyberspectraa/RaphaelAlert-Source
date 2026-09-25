@@ -136,6 +136,17 @@ class PersonaAppCleanupTests(unittest.TestCase):
         self.assertIn("The files come from Windows Update", self.app)
         self.assertIn("self._offer_missing_persona_voice_setup", self.app)
 
+    def test_robot_timbre_processing_stays_in_existing_audio_pipeline(self):
+        self.assertIn("def apply_voice_character(self, audio, rate):", self.app)
+        self.assertIn('effects.get("pitch_factor", 1.0)', self.app)
+        self.assertIn('effects.get("presence_boost", 0.0)', self.app)
+        self.assertIn('effects.get("robot_drive", 1.0)', self.app)
+        character_at = self.app.index('audio = characterizer(audio, sr)')
+        echo_at = self.app.index('audio = self.audio.apply_echo(audio, sr)', character_at)
+        gain_at = self.app.index('audio = self.audio.apply_voice_gain(audio)', echo_at)
+        self.assertLess(character_at, echo_at)
+        self.assertLess(echo_at, gain_at)
+
     def test_persona_tts_drives_live_visual_waveform(self):
         # Regression: v4.50 renamed the TTS playback label to persona_voice while
         # AudioRouter still listened only for raphael_voice, leaving the speaking
