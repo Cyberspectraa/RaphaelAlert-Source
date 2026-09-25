@@ -462,9 +462,9 @@ def load_settings():
         if "assistant_persona" not in loaded:
             # Pre-persona Raphael installs retain the established Raphael voice/style.
             data["assistant_persona"] = "raphael"
-        if "persona_expression" not in loaded and "persona_expression" in loaded:
+        if "persona_expression" not in loaded and "raphael_personality_mode" in loaded:
             data["persona_expression"] = persona_expression(
-                {"persona_expression": loaded.get("persona_expression")}
+                {"raphael_personality_mode": loaded.get("raphael_personality_mode")}
             )
             PERSISTENCE_MIGRATION.append("renamed raphael_personality_mode -> persona_expression")
         if "username_safety_filter_enabled" not in loaded:
@@ -3270,7 +3270,6 @@ class EventPipeline:
                         normalize_persona(self.settings),
                         spoken_user,
                         persona_expression(self.settings),
-                        notice=bool(self.settings.get("notice_enabled", True)),
                     )
                     self.log.info(f"Moderator announcement composed | user={user!r} | chars={len(spoken)}")
                     is_test_event = bool(isinstance(data, dict) and data.get("_raphael_test"))
@@ -3629,7 +3628,7 @@ class RaphaelApp:
         self.log.info(f"PERSISTENCE | data_dir={str(DATA_DIR)!r} | settings={str(CONFIG_PATH)!r} | legacy_database=not_accessed")
         for migration in PERSISTENCE_MIGRATION:
             self.log.info(f"PERSISTENCE MIGRATION | {migration}")
-        self.log.info(f"CONFIG | profile={self.settings.get('stream_profile', 'Normal')!r} | response_engine='deterministic/no-genai' | speech_rate={self.settings['speech_rate']} | echo={self.settings['echo_enabled']} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | personality={persona_expression(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | generative_ai=false | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
+        self.log.info(f"CONFIG | preset={self.settings.get('stream_profile', 'Normal')!r} | response_engine='deterministic' | base_speech_rate={self.settings['speech_rate']} | persona_effects={voice_effects(self.settings)!r} | output={self.settings['audio_output']!r} | gift_batch={self.settings.get('gift_batch_enabled', True)} | gift_quiet={self.settings.get('gift_batch_quiet_seconds', 1.8)} | overlay={self.settings.get('overlay_enabled', True)} | persona={persona_label(self.settings)!r} | expression={persona_expression(self.settings)!r} | username_speech={self.settings.get('normalize_usernames_for_speech', True)} | startup_auto_prepare={self.settings.get('startup_auto_prepare', True)} | tts_cycle_timeout={self.settings.get('tts_cycle_timeout_seconds', 30.0)} | stream_only_privacy=True | tray={self.settings.get('tray_enabled', True)} | allow_follow={action_allowed(self.settings, 'follow')} | allow_gift={action_allowed(self.settings, 'gift')} | allow_mod_join={action_allowed(self.settings, 'moderator_join')}")
         self.root.title(f"{APP_NAME} v{VERSION}")
         self.root.geometry("1220x860")
         self.root.minsize(1040, 720)
@@ -4119,9 +4118,9 @@ class RaphaelApp:
         ttk.Label(
             persona_card,
             text=(
-                "Default is neutral and uses your normal Windows voice. Raphael keeps the measured Notice style. "
-                "Hyperactive Robot uses original high-energy robot dialogue, a faster delivery and a male-leaning "
-                "Windows voice preference. Persona is saved separately for each user profile."
+                "Each persona owns its wording, preferred Windows voice, voice processing and capture visual. "
+                "Default is neutral; Raphael is calm and formal; Hyperactive Robot is faster and energetic. "
+                "Base pace, volume and expression remain adjustable without mixing persona identities."
             ),
             style="CardMuted.TLabel",
             wraplength=820,
@@ -4151,12 +4150,9 @@ class RaphaelApp:
         ttk.Label(stream, text="Recommended: starts health checks and keeps the TikFinity bridge ready/retrying until TikFinity is available. No speech or test events are generated.", style="CardMuted.TLabel", wraplength=760).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 4))
         stream.columnconfigure(1, weight=1)
 
-        self.notice_var = tk.BooleanVar(value=bool(self.settings.get("notice_enabled", True)))
-        self.formal_var = tk.BooleanVar(value=bool(self.settings.get("formal_identification", True)))
         self.personality_var = tk.StringVar(value=persona_expression(self.settings))
         self.username_speech_var = tk.BooleanVar(value=bool(self.settings.get("normalize_usernames_for_speech", True)))
         self.username_safety_var = tk.BooleanVar(value=bool(self.settings.get("username_safety_filter_enabled", True)))
-        self.echo_var = tk.BooleanVar(value=bool(self.settings.get("echo_enabled", True)))
         self.chime_var = tk.BooleanVar(value=bool(self.settings.get("alert_sound_enabled", True)))
         self.gift_batch_var = tk.BooleanVar(value=bool(self.settings.get("gift_batch_enabled", True)))
         self.follow_batch_var = tk.BooleanVar(value=bool(self.settings.get("follow_batch_enabled", True)))
@@ -4193,9 +4189,6 @@ class RaphaelApp:
 
         behavior = self._card(cfg, "ALERT STYLE")
         toggle_items = [
-            ("Raphael: use ‘Notice.’ introduction", self.notice_var),
-            ("Raphael: use ‘The individual known as…’", self.formal_var),
-            ("Voice processing / echo", self.echo_var),
             ("Play alert chime", self.chime_var),
             ("Combine rapid gifts", self.gift_batch_var),
             ("Combine rapid follows", self.follow_batch_var),
@@ -4205,7 +4198,8 @@ class RaphaelApp:
         for i, (label, var) in enumerate(toggle_items):
             ttk.Checkbutton(behavior, text=label, variable=var).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 20), pady=5)
         behavior.columnconfigure(0, weight=1); behavior.columnconfigure(1, weight=1)
-        ttk.Label(behavior, text="Personality intensity", style="Card.TLabel").grid(row=4, column=0, sticky="w", pady=(10, 4))
+        expression_row = (len(toggle_items) + 1) // 2
+        ttk.Label(behavior, text="Persona expression", style="Card.TLabel").grid(row=expression_row, column=0, sticky="w", pady=(10, 4))
         personality_box = ttk.Combobox(
             behavior,
             textvariable=self.personality_var,
@@ -4213,14 +4207,14 @@ class RaphaelApp:
             state="readonly",
             width=22,
         )
-        personality_box.grid(row=4, column=1, sticky="w", pady=(10, 4))
+        personality_box.grid(row=expression_row, column=1, sticky="w", pady=(10, 4))
         ttk.Label(
             behavior,
-            text="Precise is minimal; Balanced is welcoming and concise; Characterful adds restrained character-style observations without free-form generation.",
+            text="Precise keeps the persona brief; Balanced is the normal stream style; Characterful lets that persona lean further into its own speaking pattern.",
             style="CardMuted.TLabel",
             wraplength=760,
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 2))
-        ttk.Button(behavior, text="Preview Current Alert Wording", style="Ghost.TButton", command=self.preview_alert_wording).grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 2))
+        ).grid(row=expression_row+1, column=0, columnspan=2, sticky="w", pady=(0, 2))
+        ttk.Button(behavior, text="Preview Current Alert Wording", style="Ghost.TButton", command=self.preview_alert_wording).grid(row=expression_row+2, column=0, columnspan=2, sticky="w", pady=(10, 2))
 
         # Keep technical tuning out of the way during normal use.
         advanced_group = ttk.Frame(cfg, style="Panel.TFrame")
@@ -4241,9 +4235,6 @@ class RaphaelApp:
             ("TTS cycle timeout (seconds)", "tts_cycle_timeout_seconds"),
             ("Alert playback timeout (seconds)", "alert_playback_timeout_seconds"),
             ("Alert sound volume", "alert_sound_volume"),
-            ("Echo delay (ms)", "echo_delay_ms"),
-            ("Echo mix", "echo_mix"),
-            ("Echo decay", "echo_decay"),
             ("Gift quiet wait (seconds)", "gift_batch_quiet_seconds"),
             ("Maximum gift wait (seconds)", "gift_batch_max_seconds"),
             ("Moderator rejoin cooldown (minutes)", "moderator_join_cooldown_minutes"),
@@ -4292,8 +4283,6 @@ class RaphaelApp:
         """Show deterministic alert samples using the controls currently visible in Settings."""
         try:
             preview = dict(self.settings)
-            preview["notice_enabled"] = bool(self.notice_var.get())
-            preview["formal_identification"] = bool(self.formal_var.get())
             preview["assistant_persona"] = persona_id_from_label(self.persona_var.get())
             preview["persona_expression"] = persona_expression({"persona_expression": self.personality_var.get()})
             preview["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
@@ -4980,13 +4969,10 @@ class RaphaelApp:
             for key, ent in self.entries.items():
                 updated[key] = self._typed(key, ent.get().strip())
             updated["audio_output"] = self.audio_var.get() or "Default audio device"
-            updated["notice_enabled"] = bool(self.notice_var.get())
-            updated["formal_identification"] = bool(self.formal_var.get())
             updated["assistant_persona"] = persona_id_from_label(self.persona_var.get())
             updated["persona_expression"] = persona_expression({"persona_expression": self.personality_var.get()})
             updated["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             updated["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
-            updated["echo_enabled"] = bool(self.echo_var.get())
             updated["alert_sound_enabled"] = bool(self.chime_var.get())
             updated["gift_batch_enabled"] = bool(self.gift_batch_var.get())
             updated["follow_batch_enabled"] = bool(self.follow_batch_var.get())
@@ -5043,7 +5029,8 @@ class RaphaelApp:
             self._update_dashboard()
             if self.viewer_count is not None:
                 self._consider_auto_profile(self.viewer_count)
-            self.log.info(f"Settings saved | profile={updated['stream_profile']!r} | auto_profile={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | speech_rate={updated['speech_rate']} | echo={updated['echo_enabled']} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | personality={updated['raphael_personality_mode']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
+            effects = voice_effects(updated)
+            self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
         except Exception as exc:
             self.log.error(f"Settings save failure | error={exc!r}", exc_info=True)
 
