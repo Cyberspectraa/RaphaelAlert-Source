@@ -1,4 +1,4 @@
-"""v4.50 app integration contract for single-user personas and UI appearance."""
+"""app integration contract for single-user personas and UI appearance."""
 from pathlib import Path
 import unittest
 
@@ -7,14 +7,13 @@ APP = ROOT / "raphael" / "app.py"
 PERSONAS = ROOT / "raphael" / "personas.py"
 
 
-class V450AppIntegrationTests(unittest.TestCase):
+class AppIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.text = APP.read_text(encoding="utf-8")
         cls.personas = PERSONAS.read_text(encoding="utf-8")
 
-    def test_app_is_v450_and_returns_to_single_user_storage(self):
-        self.assertIn('VERSION = "4.50.0"', self.text)
+    def test_app_uses_single_user_storage(self):
         self.assertIn("from single_user_state import SingleUserState", self.text)
         self.assertIn('CredentialStore(DATA_DIR / "twitch_oauth.dpapi")', self.text)
         self.assertNotIn("ProfileStore", self.text)

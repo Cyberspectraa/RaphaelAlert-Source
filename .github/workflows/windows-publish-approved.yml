@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       release_version:
-        description: 'Exact approved stable version, e.g. 4.50.0'
+        description: 'Exact approved stable semantic version'
         required: true
         type: string
       approved_sha256:
@@ -19,7 +19,7 @@ on:
         required: true
         type: string
       approval_phrase:
-        description: 'Type PUBLISH V<version> EXACT INSTALLER, e.g. PUBLISH V4.50.0 EXACT INSTALLER'
+        description: 'Type PUBLISH V<version> EXACT INSTALLER'
         required: true
         type: string
 permissions:

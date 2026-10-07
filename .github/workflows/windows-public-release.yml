@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Stable semantic version already present in source, e.g. 4.50.0'
+        description: 'Stable semantic version already present in source'
         required: true
         type: string
 permissions:

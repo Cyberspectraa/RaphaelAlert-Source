@@ -1,4 +1,4 @@
-"""Behavioral tests for v4.50 persona-aware Windows SAPI voice selection."""
+"""Behavioral tests for persona-aware Windows SAPI voice selection."""
 import sys
 import unittest
 from pathlib import Path

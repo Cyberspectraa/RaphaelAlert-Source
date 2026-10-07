@@ -1,4 +1,4 @@
-"""v4.50 persona system contract: speech, voice processing and visuals stay coherent."""
+"""persona system contract: speech, voice processing and visuals stay coherent."""
 import json
 import sys
 import unittest
@@ -150,7 +150,7 @@ class PersonaAppCleanupTests(unittest.TestCase):
         self.assertLess(echo_at, gain_at)
 
     def test_persona_tts_drives_live_visual_waveform(self):
-        # Regression: v4.50 renamed the TTS playback label to persona_voice while
+        # Regression: renamed the TTS playback label to persona_voice while
         # AudioRouter still listened only for raphael_voice, leaving the speaking
         # visual almost static. Keep the playback label and level monitor coupled.
         self.assertIn('self.audio.play_array(audio, sr, "persona_voice")', self.app)

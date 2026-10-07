@@ -1,4 +1,4 @@
-"""v4.50 Light theme must cover raw Tk dashboard surfaces, not only ttk widgets."""
+"""Light theme must cover raw Tk dashboard surfaces, not only ttk widgets."""
 from pathlib import Path
 import unittest
 
@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "raphael" / "app.py"
 
 
-class V450LightSurfaceTests(unittest.TestCase):
+class LightSurfaceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = APP.read_text(encoding="utf-8")

@@ -23,12 +23,6 @@ STARTUP_RUN_VALUE = "RaphaelAI"
 STARTUP_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
-def _safe(value, limit=500):
-    text = " ".join(str(value or "").replace("\x00", "").split())
-    return text[:limit]
-
-
-
 
 
 

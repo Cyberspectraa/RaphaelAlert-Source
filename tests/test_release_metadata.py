@@ -9,12 +9,12 @@ from raphael.update_client import UpdateRejected
 class ReleaseMetadataTests(unittest.TestCase):
     def test_reads_final_installer_size_hash_and_single_checksum_line(self):
         with tempfile.TemporaryDirectory() as tmp:
-            installer = Path(tmp) / 'Raphael-Setup-4.49.1.exe'
+            installer = Path(tmp) / 'Raphael-Setup-5.2.1.exe'
             contents = b'only fixture bytes; not executable'
             installer.write_bytes(contents)
-            metadata = build_release('4.49.1', installer, '4.49.0',
+            metadata = build_release('5.2.1', installer, '5.2.0',
                                      {'build_date':'2026-09-24', 'test_count':'27'})
-            self.assertEqual(metadata['tag'], 'v4.49.1')
+            self.assertEqual(metadata['tag'], 'v5.2.1')
             self.assertEqual(metadata['asset_name'], installer.name)
             self.assertEqual(metadata['size'], len(contents))
             checksum = hashlib.sha256(contents).hexdigest()
@@ -24,36 +24,17 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertNotIn('RaphaelAlert-Source', metadata['body'])
             self.assertNotIn(str(tmp), metadata['body'])
 
-    def test_v4492_notes_disclose_features_and_unverified_live_delivery(self):
+    def test_v451_notes_describe_cleanup_without_claiming_feature_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            installer = Path(tmp) / 'Raphael-Setup-4.49.2.exe'
-            installer.write_bytes(b'installer fixture only')
-            metadata = build_release('4.49.2', installer, '4.49.1', {})
-            for text in ('Twitch', 'TikFinity', 'follows', 'subscriptions',
-                         'gifted subscriptions', 'incoming raids', 'Cheers/Bits',
-                         'live Twitch event delivery remains unverified',
-                         'channel-point rewards', 'Rollback and uninstall were not exercised'):
-                with self.subTest(text=text):
-                    self.assertIn(text, metadata['body'])
-            self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
-
-    def test_v450_notes_cover_personas_voice_visuals_and_limitations(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            installer = Path(tmp) / 'Raphael-Setup-4.50.0.exe'
-            installer.write_bytes(b'v450 installer fixture only')
-            metadata = build_release('4.50.0', installer, '4.49.2', {})
+            installer = Path(tmp) / 'Raphael-Setup-4.51.0.exe'
+            installer.write_bytes(b'v451 installer fixture only')
+            metadata = build_release('4.51.0', installer, '4.50.0', {})
             for text in (
-                'Default, Raphael and Hyperactive Robot',
-                'Precise, Balanced and Characterful',
-                'Light, Dark, System and Raphael',
-                'Female/Male voice selection',
-                'modern Windows voices',
-                'official Raphael application icon',
-                'voice-reactive visual movement',
-                'single-user settings model',
-                'owner tested the private v4.50 Windows candidate',
-                'live Twitch event delivery remains unverified',
-                'Rollback and uninstall were not re-exercised specifically for v4.50.0',
+                'Cleaned obsolete v4.49-era build, test and developer scaffolding',
+                'version-independent',
+                'Kept the v4.49/v4.50 settings and temporary-profile migration paths',
+                'No intentional changes were made to personas, Twitch alerts, voice behaviour, visuals or the verified updater flow',
+                'maintenance release',
             ):
                 with self.subTest(text=text):
                     self.assertIn(text, metadata['body'])
@@ -62,17 +43,17 @@ class ReleaseMetadataTests(unittest.TestCase):
 
     def test_disallows_duplicate_older_invalid_or_wrong_file(self):
         with tempfile.TemporaryDirectory() as tmp:
-            installer = Path(tmp) / 'Raphael-Setup-4.49.1.exe'
+            installer = Path(tmp) / 'Raphael-Setup-5.2.1.exe'
             installer.write_bytes(b'fixture')
-            for version in ('4.49.0', '4.48.0', '4.49.1-rc1'):
+            for version in ('5.2.0', '5.1.9', '5.2.1-rc1'):
                 with self.subTest(version=version), self.assertRaises(UpdateRejected):
-                    build_release(version, installer, '4.49.0', {})
+                    build_release(version, installer, '5.2.0', {})
             with self.assertRaises(UpdateRejected):
-                build_release('4.49.1', Path(tmp) / 'missing.exe', '4.49.0', {})
+                build_release('5.2.1', Path(tmp) / 'missing.exe', '5.2.0', {})
             with self.assertRaises(UpdateRejected):
-                build_release('4.49.2', installer, '4.49.0', {})
+                build_release('5.2.2', installer, '5.2.0', {})
             with self.assertRaises(UpdateRejected):
-                build_release('4.49.1', installer, '4.49.0', {'build_date':'/private/path'})
-        self.assertEqual(parse_version('4.49.1'), (4,49,1))
+                build_release('5.2.1', installer, '5.2.0', {'build_date':'/private/path'})
+        self.assertEqual(parse_version('5.2.1'), (5,2,1))
 
 if __name__ == '__main__': unittest.main()

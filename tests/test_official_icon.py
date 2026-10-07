@@ -1,4 +1,4 @@
-"""v4.50 official icon contract.
+"""official icon contract.
 
 The icon is intentionally generated from deterministic geometry rather than an
 image-generation model. Tests protect the one-brand-asset wiring across the

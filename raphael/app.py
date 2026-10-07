@@ -73,7 +73,7 @@ from always_on import TrayController, WindowsStartupManager, tray_library_availa
 from runtime_paths import resource_root, install_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.50.0"
+VERSION = "4.51.0"
 BASE = resource_root()
 INSTALL_BASE = install_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"

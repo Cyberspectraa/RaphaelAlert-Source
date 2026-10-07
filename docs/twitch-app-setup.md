@@ -1,40 +1,64 @@
-# Raphael v4.49.2 — private Twitch setup and acceptance
+# Raphael Twitch setup
 
-This is a **private test candidate**, not a released update. It adds Twitch alongside TikFinity in the existing Raphael process: no extra AI server, local HTTP listener, or separate background app. Keep the working v4.49.1 installation unchanged while testing. Do not merge, install over v4.49.1, or publish this branch until the owner explicitly approves the final candidate.
+Raphael can connect Twitch alongside TikFinity inside the existing application. It uses Twitch's browser-assisted device-code flow and does not require a separate local web server or a Twitch client secret.
 
-## 1. Register a dedicated Twitch application (owner action)
+## 1. Register the Twitch application
 
-1. Sign in at https://dev.twitch.tv/console/apps with the Twitch account you control. Complete Twitch account email verification and two-factor authentication if prompted.
-2. Under **Applications**, register a new uniquely named app (for example, `Raphael Twitch Alerts`). Choose **Public** client type: Raphael uses Twitch's browser-assisted **device code** flow, not a confidential server client. Choose the closest fitting app category.
-3. If Twitch requires an **OAuth Redirect URL** even for device-code apps, use `http://localhost:3000` as a registration placeholder. The device-code flow in this Raphael build does not redirect to it, does not open a local listener and does not ask you to install or run a server. Do not repurpose a redirect URL belonging to someone else's app.
-4. Open **Manage** and copy only the **Client ID** for this app. It is public, nonsecret identification. Do **not** create, paste, commit, screenshot or share a **client secret**, access token, refresh token or activation/device code. Never send a Twitch password or two-factor code to a developer or assistant. Do not use a different application's Client ID.
-5. Supply only your new public Client ID for the private candidate build. It goes into `config/twitch_public_client.json` as `{"client_id":"YOUR_PUBLIC_CLIENT_ID"}`. Until this value is populated, the Twitch tab intentionally shows **SETUP NEEDED** and Sign in is unavailable. The private CI ZIP currently uses an empty Client ID: it can be used for offline/TikFinity checks, but cannot complete real Twitch sign-in.
+1. Sign in to the Twitch Developer Console with the Twitch account you control.
+2. Register a dedicated application, for example `Raphael Twitch Alerts`.
+3. Use the **Public** client type.
+4. If the console requires an OAuth redirect URL, `http://localhost:3000` may be used as a registration placeholder. Raphael's device-code flow does not listen on that address.
+5. Copy the application's **Client ID**.
 
-References: https://dev.twitch.tv/docs/authentication/register-app and https://dev.twitch.tv/docs/authentication/getting-tokens-oauth . The supported public device-code flow requires **no client secret**. Twitch's console labels and form fields may change.
+The Client ID is public application identification. Do not commit or share a client secret, access token, refresh token, device/activation code, password or two-factor code.
 
-## 2. One ZIP for a portable, private Windows candidate
+Store only the public Client ID in:
 
-After the owner approves the public Client ID, build the candidate from the private feature branch and use the read-only Windows candidate workflow. Its artifact is **one ZIP containing the complete `Raphael/` portable folder**, including `Raphael.exe` and runtime data. It is **not an installer**. Extract the whole ZIP into a separate new test folder and run `Raphael.exe` from inside its `Raphael/` folder; do not take the EXE out alone. No source checkout, Python installation, new server or multiple app downloads are required for the owner to test this candidate.
+`config/twitch_public_client.json`
 
-Do not overwrite the installed v4.49.1 executable/folder. Close the old Raphael process before launching the portable candidate if it would contend for the same audio/overlay/session resources. The candidate may read/write the same per-user `%LOCALAPPDATA%/RaphaelTTS` settings: make an ordinary local backup of that data before testing, **but never upload or share the encrypted `twitch_oauth.dpapi`, tokens or private logs containing sensitive personal information**. A portable build is not an isolated test profile; settings compatibility and rollback must be checked. If testing during a live stream, stop and switch to an offline test window first.
+Example:
 
-Confirm the exact candidate commit SHA and build artifact in the private Actions run, download only from your private repository, and verify Windows Defender on the owner's PC. A clean CI Defender scan does not establish that the owner machine or other scanners will accept the build. If Windows warns, capture the detection name and file path, stop testing, and investigate; **do not bypass or disable antivirus**. GitHub Actions artifacts currently have short retention; rebuild privately if the ZIP expires. The installer is intentionally not generated by the read-only candidate workflow; do not call this artifact an installer or release.
+`{"client_id":"YOUR_PUBLIC_CLIENT_ID"}`
 
-## 3. Offline acceptance first (no Twitch account required)
+When no Client ID is configured, the Twitch tab intentionally reports that setup is required and sign-in stays unavailable.
 
-- Start Raphael from the extracted portable folder. Confirm the Dashboard and Twitch tab open without a second AI service or server, and that TikFinity works independently with Twitch offline or not configured.
-- Check the existing TikTok **TEST ALL**, speech device, audio routing, overlay/OBS position, queue/batching and the manual updater UI. Do not initiate an update during testing. Compare behaviour with the known-good v4.49.1.
-- Enable one Twitch category at a time and press its dedicated **local test** button. A local test uses Raphael's existing audio/overlay queue, does not contact Twitch and does not count as real Twitch activity. Switch a category off while its announcement is waiting and check it does not play. Channel points require a verified opted-in reward before their specific local test can be enabled.
-- Test tray hide/restore, window close and exit, then reopen the app. TikFinity should continue when Twitch cannot connect. Report any freeze, duplicate speech, regression or crash without pasting OAuth codes/tokens.
+## 2. Sign in from Raphael
 
-## 4. Real Twitch sign-in and live-event acceptance (owner action)
+1. Open Raphael's **Twitch** tab.
+2. Choose **Sign in**.
+3. Raphael opens Twitch's activation page and shows a short device code.
+4. Enter that code on Twitch and review the requested permissions before approving them.
+5. Return to Raphael and wait for the Twitch status to show the authenticated EventSub connection.
 
-- Only after a candidate has the owner's Client ID: open the Twitch tab, click **Sign in**, follow the Twitch activation page opened in the browser and enter the short code displayed **inside Raphael**. Review the requested permissions on Twitch before granting them. Raphael stores the resulting tokens encrypted for your Windows user; do not paste them into GitHub or chat.
-- Confirm the Twitch indicator reports connection only after authenticated EventSub subscriptions are active. If only some subscriptions become active, record the displayed partial/degraded status (without any tokens). Confirm a Twitch outage does not stop TikFinity.
-- For real checks, use a safe planned test stream/event where available. Verify follows, non-gift subscriptions, gifted-sub bundles (only one summary, not one alert per recipient), incoming raids and Cheers/Bits. Real gifted subs/Bits may cost money: **do not spend money purely for testing unless you choose to**. Viewer-entered Cheer text must never be spoken.
-- Refresh **channel points** rewards. Leave all new rewards off by default; opt into exactly one reward ID, redeem it with harmless viewer text, and verify only the username and reward title are announced, never viewer input. Disable it and confirm subsequent redemptions are silent. If discovery fails, reward announcements must stay off without erasing saved choices.
-- With both sources active, confirm Twitch and TikTok share one speaking worker: no simultaneous speech, queue limit still enforced, no extra background program. Disconnect/reconnect Twitch, restart Raphael to exercise token revalidation, test tray restore and exit, and verify TikTok still operates if Twitch is disconnected.
+Raphael stores the resulting credentials encrypted for the current Windows user. Do not copy `twitch_oauth.dpapi` to another account or upload it to GitHub/chat.
 
-## 5. Report and release gate
+A Twitch connection problem must not prevent TikFinity from continuing to work.
 
-Report the candidate SHA, Windows version, whether extraction/launch worked, Twitch status text, each category attempted, real versus local test result, TikFinity/OBS/audio outcomes and any nonsecret error summary. Share screenshots only after checking that no activation code, account secret or private user information is shown. Do **not merge** the private PR, modify the public `RaphaelAlert` release repo, or replace v4.49.1 until private Windows testing, owner-machine security checks and the owner's separate release approval are complete.
+## 3. Alert categories
+
+Twitch alert categories can be enabled independently. Current supported event handling includes follows, subscriptions, gifted subscriptions, incoming raids and Cheers/Bits.
+
+Use Raphael's local test controls to check speech, queueing and visuals without pretending that a local test proves live Twitch delivery.
+
+Viewer-entered Cheer text is not intended to be spoken.
+
+## 4. Channel-point rewards
+
+Channel-point support depends on Twitch account/channel eligibility and available rewards.
+
+1. Refresh reward discovery from the Twitch tab.
+2. Leave newly discovered rewards disabled by default.
+3. Explicitly enable only the reward IDs you want Raphael to announce.
+4. Raphael announces the user and reward title, not arbitrary viewer-entered reward text.
+5. If reward discovery fails, reward announcements should remain safely disabled without deleting the saved choices.
+
+## 5. Safe testing and troubleshooting
+
+- Test Twitch/TikFinity, audio routing, persona speech and the visual overlay before using a new build during a live stream.
+- Local alert buttons exercise Raphael's internal pipeline but are not proof that a genuine Twitch event reached EventSub.
+- Do not spend money on Bits or subscriptions only to test the software unless you independently choose to.
+- Never disable antivirus to make a candidate run. Investigate any detection instead.
+- When reporting a problem, do not include OAuth/device codes, tokens, encrypted credential files or screenshots containing secrets.
+- If only some Twitch subscriptions become active, use the status/diagnostic information in Raphael without exposing credentials.
+
+Release testing and publication are documented separately in `docs/approved-release-setup.md`.
