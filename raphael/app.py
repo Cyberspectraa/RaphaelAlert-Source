@@ -69,11 +69,11 @@ try:
 except Exception:
     websocket = None
 
-from always_on import TrayController, WindowsStartupManager, tray_library_available
+from always_on import TrayController, retire_windows_autostart, tray_library_available
 from runtime_paths import resource_root, install_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.50.0"
+VERSION = "4.51.0"
 BASE = resource_root()
 INSTALL_BASE = install_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
@@ -3894,15 +3894,13 @@ class RaphaelApp:
         self.tikfinity = Tikfinity(self.settings, self.pipeline.enqueue, self.log, self.set_connection, self.on_viewer_count)
         self.twitch = None  # Optional: Twitch must never prevent TikFinity startup.
         self._initialize_twitch()
-        self.startup_manager = WindowsStartupManager(INSTALL_BASE, self.log)
-        # v4.32.0 self-heals the old v4.31.x VBS-based HKCU Run entry and stale
-        # paths from previous extracted build folders.  This only repairs an
-        # already-present startup registration; it never enables auto-start for a
-        # user who had disabled it.
+        # v4.51 retires the old Auto Start feature. Every normal launch performs
+        # an idempotent cleanup of Raphael's historical Run/Task Scheduler/VBS
+        # registrations, but there is no remaining code path that can enable it.
         try:
-            self.startup_manager.repair_if_needed(delay_seconds=15)
+            retire_windows_autostart(self.log)
         except Exception as exc:
-            self.log.warning(f"Windows startup repair warning | error={exc!r}", gui=False)
+            self.log.warning(f"Retired Auto Start cleanup warning | error={exc!r}", gui=False)
         self.log.info("PRIVACY | stream_only=true | discord_code=absent | discord_messages=not_accessed | viewer_memory=absent | legacy_database=not_accessed", gui=False)
         self.tray = TrayController(self, self.log)
         self._build_style()
@@ -4630,7 +4628,7 @@ class RaphaelApp:
         test_rows = (
             ("application", "Application / storage"),
             ("privacy", "Privacy boundary"),
-            ("background", "Tray / Windows auto-start"),
+            ("background", "Tray / background runtime"),
             ("always_on", "Reconnect / overload stability"),
             ("personality", "Persona wording"),
             ("username", "Username speech normalization"),
@@ -5098,11 +5096,8 @@ class RaphaelApp:
         self._set_health("Startup readiness", ("AUTO • " + worker_text) if auto_prepare else "MANUAL • automatic preparation disabled", "ok" if auto_prepare else "warn")
         try:
             tray_ok = self.tray.available() if os.name == "nt" else True
-            startup_ok = self.startup_manager.is_enabled() if os.name == "nt" else True
-            if os.name == "nt" and tray_ok and startup_ok:
-                self._set_health("Background runtime", "READY • tray active-capable • Windows auto-start enabled", "ok")
-            elif os.name == "nt" and tray_ok:
-                self._set_health("Background runtime", "TRAY READY • Windows auto-start disabled", "warn")
+            if os.name == "nt" and tray_ok:
+                self._set_health("Background runtime", "READY • tray active-capable • Windows Auto Start retired", "ok")
             else:
                 self._set_health("Background runtime", "READY FOR WINDOWS" if os.name != "nt" else "TRAY BACKEND UNAVAILABLE", "ok" if os.name != "nt" else "bad")
         except Exception as exc:
@@ -5617,41 +5612,15 @@ class RaphaelApp:
 
     def _diag_test_background_runtime(self):
         if os.name != "nt":
-            return "PASS", "Windows tray/startup code loaded • platform-specific runtime test deferred to Windows"
+            return "PASS", "Windows tray code loaded • platform-specific runtime test deferred to Windows"
         if not tray_library_available():
             return "FAIL", "pystray/Pillow notification-area dependencies are unavailable"
-        command = self.startup_manager.command_line()
-        exe_mode = (INSTALL_BASE / "Raphael.exe").is_file()
-        if exe_mode:
-            valid_command = f'"{INSTALL_BASE / "Raphael.exe"}"' == command
-        else:
-            valid_command = "--background" in command and "pythonw" in command.lower()
-        if not valid_command:
-            return "FAIL", f"Background startup command is invalid: {safe_text(command, 180)}"
-        startup = self.startup_manager.status(force=True)
-        enabled = bool(startup.get("enabled"))
-        mechanism = str(startup.get("mechanism") or "DISABLED")
-        tray_ready = self.tray.available()
-        if not tray_ready:
+        if not self.tray.available():
             return "FAIL", "Windows notification-area backend is unavailable"
         if not hasattr(self.overlay, "last_tick_delay_ms") or not hasattr(self.audio, "_device_cache_at"):
             return "FAIL", "Background performance throttles are not available"
-        perf = "adaptive visual idle throttle • cached audio enumeration • cached startup registration"
-        if not enabled:
-            # Optional auto-start is a preference, not a runtime error.
-            return "PASS", f"system tray ready • manual background launch • Windows auto-start disabled (optional) • {perf}"
-        if mechanism == "REGISTRY RUN":
-            run_command = str(startup.get("command") or "")
-            expected = self.startup_manager.startup_entry_command(delay_seconds=15)
-            if run_command != expected:
-                return "FAIL", "Windows Run auto-start entry does not point at the current Raphael background launcher"
-            if not exe_mode and (not Path(self.startup_manager._pythonw()).is_file() or not (BASE / "raphael" / "app.py").is_file()):
-                return "FAIL", "Windows Run auto-start command points to a missing Python runtime or app.py"
-            launch_type = "Raphael.exe" if exe_mode else "direct pythonw"
-            return "PASS", f"system tray ready • Windows auto-start=REGISTRY RUN • {launch_type} launcher verified • {perf}"
-        if "BROKEN" in mechanism or "STALE" in mechanism:
-            return "FAIL", f"system tray ready • Windows auto-start registration is broken/stale • run Enable-Raphael-Autostart.bat once • {perf}"
-        return "WARN", f"system tray ready • legacy Task Scheduler/startup registration detected • enable auto-start once to migrate to the direct per-user Run entry • {perf}"
+        perf = "adaptive visual idle throttle • cached audio enumeration"
+        return "PASS", f"system tray ready • manual launch only • Windows Auto Start retired • {perf}"
 
 
     def _diag_test_always_on_stability(self):
@@ -6645,29 +6614,8 @@ def acquire_single_instance():
 def main():
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--background", action="store_true", default=bool(getattr(sys, "frozen", False)), help="Start Raphael hidden in the Windows system tray")
-    parser.add_argument("--install-startup", action="store_true", help="Register Raphael to start at Windows logon")
-    parser.add_argument("--remove-startup", action="store_true", help="Remove Raphael Windows auto-start registration")
-    parser.add_argument("--startup-delay", type=int, default=0, help="Delay a background startup launch by N seconds")
     args = parser.parse_args()
 
-    if args.install_startup or args.remove_startup:
-        manager = WindowsStartupManager(INSTALL_BASE)
-        try:
-            if args.install_startup:
-                manager.enable(delay_seconds=15)
-                print(f"Raphael auto-start enabled: {manager.mechanism(force=True)}")
-            else:
-                manager.disable()
-                print("Raphael auto-start removed")
-            return
-        except Exception as exc:
-            print(f"Raphael auto-start configuration failed: {exc}", file=sys.stderr)
-            raise SystemExit(1)
-
-    if args.background and args.startup_delay:
-        # HKCU Run has no native delay parameter. Delay before creating Tk/tray so
-        # Windows can finish sign-in without Raphael competing for foreground work.
-        time.sleep(max(0, min(120, int(args.startup_delay))))
     if not acquire_single_instance():
         return
     root = tk.Tk()
