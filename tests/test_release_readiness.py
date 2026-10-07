@@ -16,7 +16,14 @@ import app
 class ReleaseVersionTests(unittest.TestCase):
     def test_application_and_build_defaults_match_current_version(self):
         version = app.VERSION
-        self.assertRegex(version, r'^\\d+\\.\\d+\\.\\d+
+        self.assertRegex(version, r'^\d+\.\d+\.\d+$')
+        build = (ROOT / 'scripts' / 'build-windows.ps1').read_text(encoding='utf-8')
+        installer_build = (ROOT / 'scripts' / 'build-installer.ps1').read_text(encoding='utf-8')
+        installer = (ROOT / 'packaging' / 'Raphael.iss').read_text(encoding='utf-8')
+        self.assertIn(f"param([string]$Version = '{version}')", build)
+        self.assertIn(f"param([string]$Version = '{version}')", installer_build)
+        self.assertIn(f'#define MyAppVersion "{version}"', installer)
+
 
 class PrivacyDiagnosticTests(unittest.TestCase):
     def check(self, directory, *, frozen):
