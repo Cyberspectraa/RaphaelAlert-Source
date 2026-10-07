@@ -45,7 +45,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             installer = Path(tmp) / 'Raphael-Setup-5.2.1.exe'
             installer.write_bytes(b'fixture')
-            for version in ('5.2.0', '4.48.0', '4.49.1-rc1'):
+            for version in ('5.2.0', '5.1.9', '5.2.1-rc1'):
                 with self.subTest(version=version), self.assertRaises(UpdateRejected):
                     build_release(version, installer, '5.2.0', {})
             with self.assertRaises(UpdateRejected):
