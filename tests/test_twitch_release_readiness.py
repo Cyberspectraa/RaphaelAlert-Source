@@ -14,14 +14,14 @@ import app
 
 
 class ReleaseVersionTests(unittest.TestCase):
-    def test_application_and_build_defaults_are_v4500(self):
-        self.assertEqual(app.VERSION, '4.50.0')
+    def test_application_and_build_defaults_are_v4510(self):
+        self.assertEqual(app.VERSION, '4.51.0')
         build = (ROOT / 'scripts' / 'build-windows.ps1').read_text(encoding='utf-8')
         installer_build = (ROOT / 'scripts' / 'build-installer.ps1').read_text(encoding='utf-8')
         installer = (ROOT / 'packaging' / 'Raphael.iss').read_text(encoding='utf-8')
-        self.assertIn("param([string]$Version = '4.50.0')", build)
-        self.assertIn("param([string]$Version = '4.50.0')", installer_build)
-        self.assertIn('#define MyAppVersion "4.50.0"', installer)
+        self.assertIn("param([string]$Version = '4.51.0')", build)
+        self.assertIn("param([string]$Version = '4.51.0')", installer_build)
+        self.assertIn('#define MyAppVersion "4.51.0"', installer)
 
 
 class PrivacyDiagnosticTests(unittest.TestCase):
