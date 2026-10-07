@@ -14,7 +14,7 @@ class V450AppIntegrationTests(unittest.TestCase):
         cls.personas = PERSONAS.read_text(encoding="utf-8")
 
     def test_app_is_v451_and_returns_to_single_user_storage(self):
-        self.assertIn('VERSION = "4.50.0"', self.text)
+        self.assertIn('VERSION = "4.51.0"', self.text)
         self.assertIn("from single_user_state import SingleUserState", self.text)
         self.assertIn('CredentialStore(DATA_DIR / "twitch_oauth.dpapi")', self.text)
         self.assertNotIn("ProfileStore", self.text)
