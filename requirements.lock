@@ -1,5 +1,5 @@
-# Pinned direct build dependencies from the working v4.47.1 environment.
-# Candidate build only. Review transitive wheel hashes before public release.
+# Pinned direct dependencies used by clean Windows candidate builds.
+# Keep aligned with requirements.txt and review dependency changes before public release.
 websocket-client==1.9.0
 sounddevice==0.5.6
 numpy==2.5.2
