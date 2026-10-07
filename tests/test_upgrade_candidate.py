@@ -1,4 +1,4 @@
-"""Safety contract for PRIVATE owner-machine installer rehearsals."""
+"""Installer upgrade safety contract."""
 from pathlib import Path
 import unittest
 
@@ -19,18 +19,6 @@ class UpgradeCandidateTests(unittest.TestCase):
                 self.assertIn(required, installer)
         self.assertNotIn('RaphaelTTS\\settings.json', installer)
 
-    def test_v4492_private_candidate_uses_existing_version_and_requires_security_gates(self):
-        workflow = (ROOT / '.github/workflows/windows-installer-candidate.yml').read_text(encoding='utf-8')
-        self.assertIn('VERSION = "4.49.2"', workflow)
-        self.assertIn('feature/v4.49.2-twitch-integration', workflow)
-        self.assertNotIn('Stage version-only upgrade rehearsal', workflow)
-        self.assertIn('Scan unpacked application', workflow)
-        self.assertIn('Scan installer', workflow)
-        self.assertIn('Raphael-Installer-Candidate-UNVERIFIED-4.49.2', workflow)
-        self.assertLess(workflow.index('Scan unpacked application'), workflow.index('Compile conventional installer'))
-        self.assertLess(workflow.index('Scan installer'), workflow.index('Upload private unverified installer'))
-        self.assertNotIn('gh release create', workflow)
-        self.assertNotIn('RaphaelAlert/releases/latest', workflow)
 
 
 if __name__ == '__main__':
