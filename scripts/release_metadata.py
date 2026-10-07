@@ -76,6 +76,18 @@ def build_release(version: str, installer: Path, latest_version: str | None,
                       '- Private CI unit tests, Windows build checks, source audit and Windows Defender runner scanning passed before release preparation.',
                       '- Genuine incoming live Twitch event delivery remains unverified; local tests are not proof of a real incoming event.',
                       '- Rollback and uninstall were not re-exercised specifically for v4.50.0.'])
+    elif version == '4.51.0':
+        notes.extend(['', 'What is new in v4.51.0:',
+                      '- Cleaned obsolete v4.49-era build, test and developer scaffolding from the private source tree.',
+                      '- Removed superseded historical planning and release-rehearsal files that are already preserved in Git history.',
+                      '- Made maintained regression and release-readiness checks version-independent for future releases.',
+                      '- Refreshed current maintainer documentation and dependency metadata.',
+                      '- Kept the v4.49/v4.50 settings and temporary-profile migration paths required for users who skip versions.',
+                      '- No intentional changes were made to personas, Twitch alerts, voice behaviour, visuals or the verified updater flow.',
+                      '', 'Testing and limitations:',
+                      '- Private CI unit tests, Windows build checks, source audit and Windows Defender runner scanning are required before release preparation.',
+                      '- Genuine incoming live Twitch event delivery remains unverified; local tests are not proof of a real incoming event.',
+                      '- This is primarily a maintenance release; existing user settings should remain compatible.'])
     notes.extend(['', f'Installer SHA-256: {sha}'])
     return {'tag': f'v{version}', 'asset_name': expected_name, 'size': size,
             'sha256': sha, 'body': '\n'.join(notes)}
