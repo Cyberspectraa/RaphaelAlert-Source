@@ -26,19 +26,16 @@ class DistributionTests(unittest.TestCase):
             with patch.object(sys, 'frozen', True, create=True), patch.object(sys, '_MEIPASS', str(alias), create=True):
                 self.assertEqual(resource_root(), alias.resolve())
 
-    def test_installed_autostart_does_not_require_python(self):
-        from always_on import WindowsStartupManager
-        with tempfile.TemporaryDirectory() as d:
-            base=Path(d)
-            (base/'Raphael.exe').write_bytes(b'MZ')
-            m=WindowsStartupManager(base)
-            with patch('always_on.os',SimpleNamespace(name='nt',environ=os.environ)), patch.object(m,'_read_run_value',return_value=m.startup_entry_command(15)),patch.object(m,'_legacy_task_exists',return_value=False):
-                self.assertTrue(m.status(force=True)['enabled'])
-            with patch('always_on.os',SimpleNamespace(name='nt',environ=os.environ)),patch.object(m,'_write_run_value') as write,patch.object(m,'_read_run_value',return_value=m.startup_entry_command(15)),patch.object(m,'_remove_legacy_task',return_value=False):
-                self.assertTrue(m.enable(15))
-                write.assert_called_once()
-            with patch('always_on.os',SimpleNamespace(name='nt',environ=os.environ)),patch.object(m,'_read_run_value',return_value=''),patch.object(m,'_legacy_task_exists',return_value=False):
-                self.assertFalse(m.repair_if_needed())
+    def test_distribution_retires_autostart_feature(self):
+        app=(ROOT/'raphael'/'app.py').read_text(encoding='utf-8')
+        always_on=(ROOT/'raphael'/'always_on.py').read_text(encoding='utf-8')
+        self.assertIn('retire_windows_autostart', app)
+        self.assertIn('retire_windows_autostart', always_on)
+        self.assertNotIn('WindowsStartupManager', app)
+        self.assertNotIn('WindowsStartupManager', always_on)
+        for retired in ('--install-startup', '--remove-startup', '--startup-delay'):
+            self.assertNotIn(retired, app)
+        self.assertNotIn('SetValueEx', always_on)
 
     def test_source_audit_rejects_binaries_state_and_secrets(self):
         from tools.audit_source import check_tree
