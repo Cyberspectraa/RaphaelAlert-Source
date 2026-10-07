@@ -55,6 +55,7 @@ from windows_modern_tts import (
     choose_installed_voice as choose_modern_voice,
     synthesize_to_wav as modern_synthesize_to_wav,
 )
+from custom_voice_pack import CustomVoicePackRuntime
 
 try:
     import numpy as np
@@ -180,6 +181,8 @@ DEFAULTS = {
     "assistant_persona": "default",
     "persona_expression": "Balanced",
     "default_voice_gender": "Female",
+    "custom_voice_enabled": False,
+    "custom_voice_pack_path": "",
     "normalize_usernames_for_speech": True,
     "username_safety_filter_enabled": True,
     "username_safety_extra_blocked_terms": "",
@@ -2597,6 +2600,10 @@ class WindowsSpeech:
         finally:
             pythoncom.CoUninitialize()
 
+    def render_to_wav(self, text, target):
+        """Public render hook used by the optional custom voice-pack runtime."""
+        self._render_wav(text, target)
+
     @staticmethod
     def _cancelled(cancel_event, operator_event):
         return bool(cancel_event.is_set() or operator_event.is_set())
@@ -2816,6 +2823,7 @@ class EventPipeline:
         self.audio = audio
         self.log = log
         self.state_cb = state_cb
+        self.custom_voice = CustomVoicePackRuntime(settings, speech, audio, log)
         self.jobs = queue.PriorityQueue(maxsize=int(settings.get("queue_limit", 8)))
         self.last_done = 0.0
         self._job_sequence = 0
@@ -2881,6 +2889,7 @@ class EventPipeline:
                 self.jobs.maxsize = new_limit
                 self.jobs.not_full.notify_all()
             self.log.info(f"Event queue capacity updated | from={old_limit} | to={new_limit} | queued={self.jobs.qsize()}", gui=False)
+        self.custom_voice.update(settings)
         self.speech.update(settings)
         self.audio.update(settings)
         with self.gift_cv:
@@ -3361,6 +3370,15 @@ class EventPipeline:
         self.log.info(f"Raphael | event={event_label} | text={spoken!r}")
         if play_alert and self.settings.get("alert_sound_enabled", True):
             self.audio.play_alert_safe()
+
+        if self.custom_voice.try_speak(spoken, event_label):
+            if track_activity:
+                with self._activity_lock:
+                    self.last_spoken_text = safe_text(spoken, 500)
+                    self.last_spoken_at = time.time()
+            self.last_done = time.time()
+            return
+
         done = threading.Event()
         outcome = {}
         self.speech.speak(spoken, done.set, lambda result: outcome.update(result or {}))
@@ -4452,6 +4470,68 @@ class RaphaelApp:
             command=self.open_windows_speech_settings,
         ).pack(side="left", padx=(8, 0))
         row += 1
+
+        self.custom_voice_enabled_var = tk.BooleanVar(
+            value=bool(self.settings.get("custom_voice_enabled", False))
+        )
+        self.custom_voice_path_var = tk.StringVar(
+            value=str(self.settings.get("custom_voice_pack_path", ""))
+        )
+        ttk.Checkbutton(
+            voice,
+            text="Use custom Raphael voice pack when the Raphael persona is active",
+            variable=self.custom_voice_enabled_var,
+            command=self.refresh_custom_voice_status,
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(2, 5))
+        row += 1
+
+        ttk.Label(voice, text="Raphael voice pack", style="Card.TLabel").grid(
+            row=row, column=0, sticky="w", pady=5
+        )
+        custom_voice_row = ttk.Frame(voice, style="Card.TFrame")
+        custom_voice_row.grid(row=row, column=1, sticky="ew", pady=5)
+        custom_voice_entry = ttk.Entry(
+            custom_voice_row,
+            textvariable=self.custom_voice_path_var,
+            width=46,
+        )
+        custom_voice_entry.pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            custom_voice_row,
+            text="Browse…",
+            style="Secondary.TButton",
+            command=self.browse_custom_voice_pack,
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            custom_voice_row,
+            text="Validate",
+            style="Ghost.TButton",
+            command=self.validate_custom_voice_pack,
+        ).pack(side="left", padx=(8, 0))
+        row += 1
+
+        self.custom_voice_status_var = tk.StringVar(value="Custom Raphael voice: checking…")
+        ttk.Label(
+            voice,
+            textvariable=self.custom_voice_status_var,
+            style="CardMuted.TLabel",
+            wraplength=760,
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 5))
+        row += 1
+        ttk.Label(
+            voice,
+            text=(
+                "Optional and Raphael-only. Fixed phrases use the selected compact voice pack; "
+                "usernames, counts and reward names use the normal Windows voice in between. "
+                "If the pack, FFmpeg, or a line is unavailable, Raphael automatically falls back "
+                "to the existing Windows TTS path."
+            ),
+            style="CardMuted.TLabel",
+            wraplength=760,
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 9))
+        row += 1
+        self.root.after(250, self.refresh_custom_voice_status)
+
         row = self._entry(voice, row, "Speech pace", "speech_rate")
         row = self._entry(voice, row, "SAPI voice volume (0.0–1.0)", "speech_volume")
         row = self._entry(voice, row, "Extra stream voice gain (dB)", "speech_gain_db")
@@ -5224,6 +5304,8 @@ class RaphaelApp:
             updated["assistant_persona"] = persona_id_from_label(self.persona_var.get())
             updated["persona_expression"] = persona_expression({"persona_expression": self.personality_var.get()})
             updated["default_voice_gender"] = default_voice_gender(self.default_voice_gender_var.get())
+            updated["custom_voice_enabled"] = bool(self.custom_voice_enabled_var.get())
+            updated["custom_voice_pack_path"] = str(self.custom_voice_path_var.get() or "").strip()[:2048]
             updated["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             updated["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
             updated["alert_sound_enabled"] = bool(self.chime_var.get())
@@ -5273,6 +5355,7 @@ class RaphaelApp:
                 f"{updated.get('stream_profile', 'Normal')}  •  Ctrl+S Save"
             )
             self.pipeline.update(updated); self.tikfinity.update(updated); self.overlay.apply_settings(updated)
+            self.refresh_custom_voice_status()
             if not self._force_exit:
                 if updated.get("tray_enabled", True): self.tray.start()
                 else: self.tray.stop()
@@ -5286,7 +5369,7 @@ class RaphaelApp:
             if self.viewer_count is not None:
                 self._consider_auto_preset(self.viewer_count)
             effects = voice_effects(updated)
-            self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | default_voice_gender={updated['default_voice_gender']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
+            self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | default_voice_gender={updated['default_voice_gender']!r} | custom_voice={updated['custom_voice_enabled']} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
         except Exception as exc:
             self.log.error(f"Settings save failure | error={exc!r}", exc_info=True)
 
@@ -5303,6 +5386,75 @@ class RaphaelApp:
         if persona == "default":
             return default_voice_gender(settings)
         return None
+
+    def browse_custom_voice_pack(self):
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Choose Raphael custom voice pack",
+            filetypes=[
+                ("Raphael voice pack", "*.voicepack.zip"),
+                ("ZIP voice pack", "*.zip"),
+                ("All files", "*.*"),
+            ],
+        )
+        if path:
+            self.custom_voice_path_var.set(path)
+            self.refresh_custom_voice_status()
+
+    def refresh_custom_voice_status(self):
+        var = getattr(self, "custom_voice_status_var", None)
+        if var is None:
+            return
+        enabled = bool(getattr(self, "custom_voice_enabled_var", tk.BooleanVar(value=False)).get())
+        path = str(getattr(self, "custom_voice_path_var", tk.StringVar(value="")).get() or "").strip()
+        if not enabled:
+            var.set("Custom Raphael voice: OFF • existing Windows TTS remains active")
+            return
+        if not path:
+            var.set("Custom Raphael voice: ON • choose a .voicepack.zip file")
+            return
+        result = self.pipeline.custom_voice.validate_candidate(path)
+        if not result.get("valid"):
+            var.set(f"Custom Raphael voice: unavailable • {result.get('error') or 'invalid voice pack'}")
+            return
+        ffmpeg = "FFmpeg ready" if result.get("ffmpeg") else "FFmpeg missing"
+        var.set(
+            f"Custom Raphael voice: ready • {result.get('character') or 'voice pack'} • "
+            f"{int(result.get('lines') or 0)} lines • {ffmpeg}"
+        )
+
+    def validate_custom_voice_pack(self):
+        path = str(getattr(self, "custom_voice_path_var", tk.StringVar(value="")).get() or "").strip()
+        result = self.pipeline.custom_voice.validate_candidate(path)
+        self.refresh_custom_voice_status()
+        if not result.get("valid"):
+            messagebox.showerror(
+                "Custom Raphael voice",
+                result.get("error") or "The selected voice pack is invalid.",
+                parent=self.root,
+            )
+            return
+        if not result.get("ffmpeg"):
+            messagebox.showwarning(
+                "Custom Raphael voice",
+                (
+                    f"Voice pack is valid ({int(result.get('lines') or 0)} lines), but FFmpeg "
+                    "was not found on PATH. Custom voice playback will safely fall back to "
+                    "Windows TTS until FFmpeg is available."
+                ),
+                parent=self.root,
+            )
+            return
+        messagebox.showinfo(
+            "Custom Raphael voice",
+            (
+                f"Voice pack is valid and ready.\n\n"
+                f"Character: {result.get('character') or 'Unknown'}\n"
+                f"Lines: {int(result.get('lines') or 0)}\n"
+                "Fallback: existing Windows TTS"
+            ),
+            parent=self.root,
+        )
 
     def refresh_voice_availability(self):
         var = getattr(self, "voice_availability_var", None)
