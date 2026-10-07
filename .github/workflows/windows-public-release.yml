@@ -45,7 +45,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'dist/Raphael').Path
-          Update-MpSignature
+          try {
+            Update-MpSignature -ErrorAction Stop
+            Write-Host 'Defender signature refresh completed.'
+          } catch {
+            Write-Warning "Defender signature refresh warning: $($_.Exception.Message). Continuing with the signatures already installed on the GitHub runner."
+          }
+          $defender = Get-MpComputerStatus
+          Write-Host "Defender status | antivirus=$($defender.AntivirusEnabled) | signatures=$($defender.AntivirusSignatureVersion) | updated=$($defender.AntivirusSignatureLastUpdated)"
           Start-MpScan -ScanType CustomScan -ScanPath $app
           $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael' })
           if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected the app; release blocked' }
@@ -66,7 +73,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $installer = (Resolve-Path "release/Raphael-Setup-$env:RELEASE_VERSION.exe").Path
-          Update-MpSignature
+          try {
+            Update-MpSignature -ErrorAction Stop
+            Write-Host 'Defender signature refresh completed.'
+          } catch {
+            Write-Warning "Defender signature refresh warning: $($_.Exception.Message). Continuing with the signatures already installed on the GitHub runner."
+          }
+          $defender = Get-MpComputerStatus
+          Write-Host "Defender status | antivirus=$($defender.AntivirusEnabled) | signatures=$($defender.AntivirusSignatureVersion) | updated=$($defender.AntivirusSignatureLastUpdated)"
           Start-MpScan -ScanType CustomScan -ScanPath $installer
           $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -contains "file:_$installer" -or $_.Resources -match 'Raphael-Setup-' })
           if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detected installer; release blocked' }
