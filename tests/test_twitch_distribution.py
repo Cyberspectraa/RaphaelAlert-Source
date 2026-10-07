@@ -1,4 +1,4 @@
-"""Offline packaging and release safeguards for the private Twitch candidate."""
+"""Offline packaging and Twitch setup safeguards."""
 from pathlib import Path
 import json
 import unittest
@@ -30,11 +30,11 @@ class TwitchDistributionContracts(unittest.TestCase):
         self.assertIn('dist/Raphael/', workflow)
         self.assertNotIn('gh release create', workflow)
 
-    def test_operator_instructions_cover_device_auth_and_live_acceptance(self):
+    def test_operator_instructions_cover_auth_privacy_and_live_validation(self):
         doc = (ROOT / 'docs' / 'twitch-app-setup.md').read_text(encoding='utf-8')
-        for fragment in ('Public', 'Client ID', 'client secret', 'one ZIP', 'TikFinity',
-                         'Twitch', 'Sign in', 'local test', 'channel points',
-                         'do not merge', 'Windows Defender'):
+        for fragment in ('Public', 'Client ID', 'client secret', 'TikFinity',
+                         'Twitch', 'Sign in', 'local test', 'channel-point',
+                         'EventSub', 'encrypted', 'antivirus'):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment.lower(), doc.lower())
 
