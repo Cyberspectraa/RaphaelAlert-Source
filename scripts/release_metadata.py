@@ -50,33 +50,7 @@ def build_release(version: str, installer: Path, latest_version: str | None,
         notes.append(f'Build date: {date}')
     if count:
         notes.append(f'Automated tests: {count}')
-    if version == '4.49.2':
-        notes.extend(['', 'What is new in v4.49.2:',
-                      '- Connect Twitch alongside TikFinity using browser-assisted sign-in.',
-                      '- Enable individual Twitch alerts for follows, subscriptions, gifted subscriptions, incoming raids and Cheers/Bits.',
-                      '- Twitch alerts share the existing Raphael speech and visual alert queue.',
-                      '- Custom channel-point rewards require an eligible channel and explicit selection; they were unavailable on the account used for pre-release tests.',
-                      '', 'Testing and limitations:',
-                      '- The owner-tested installer passed local upgrade, follow-test speech/overlay, restart and 17 built-in diagnostics.',
-                      '- Genuine incoming live Twitch event delivery remains unverified; a local test is not proof of a real event.',
-                      '- Rollback and uninstall were not exercised during pre-release testing.'])
-    elif version == '4.50.0':
-        notes.extend(['', 'What is new in v4.50.0:',
-                      '- Added unified assistant personas: Default, Raphael and Hyperactive Robot.',
-                      '- Added Precise, Balanced and Characterful persona expression across TikTok and Twitch alerts.',
-                      '- Persona selection now controls alert wording, voice behaviour, voice processing and capture visual automatically.',
-                      '- Added Light, Dark, System and Raphael application appearance modes.',
-                      '- Added Default persona Female/Male voice selection using modern Windows voices, plus Windows UK voice setup and refresh controls.',
-                      '- Tuned Hyperactive Robot toward a lighter, forward male comic-robot voice with original dialogue and restrained robot processing.',
-                      '- Added the official Raphael application icon across the EXE, title bar, taskbar, tray and installer.',
-                      '- Fixed voice-reactive visual movement, the native Windows title-bar icon and disabled update-button styling.',
-                      '- Returned Raphael to a single-user settings model with safe migration from temporary private v4.50 profile builds.',
-                      '', 'Testing and limitations:',
-                      '- The owner tested the private v4.50 Windows candidate, including persona switching, persona visuals and voice-reactive movement.',
-                      '- Private CI unit tests, Windows build checks, source audit and Windows Defender runner scanning passed before release preparation.',
-                      '- Genuine incoming live Twitch event delivery remains unverified; local tests are not proof of a real incoming event.',
-                      '- Rollback and uninstall were not re-exercised specifically for v4.50.0.'])
-    elif version == '4.51.0':
+    if version == '4.51.0':
         notes.extend(['', 'What is new in v4.51.0:',
                       '- Cleaned obsolete v4.49-era build, test and developer scaffolding from the private source tree.',
                       '- Removed superseded historical planning and release-rehearsal files that are already preserved in Git history.',
