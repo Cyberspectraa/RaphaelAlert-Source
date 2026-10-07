@@ -70,12 +70,11 @@ except Exception:
     websocket = None
 
 from always_on import TrayController, retire_windows_autostart, tray_library_available
-from runtime_paths import resource_root, install_root, user_data_root
+from runtime_paths import resource_root, user_data_root
 
 APP_NAME = "Raphael TTS"
 VERSION = "4.51.0"
 BASE = resource_root()
-INSTALL_BASE = install_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
 LOG_DIR = user_data_root() / "logs"
 LOG_PATH = LOG_DIR / "raphael.log"
