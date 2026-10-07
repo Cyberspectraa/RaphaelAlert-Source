@@ -60,6 +60,23 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
             self.assertNotIn('RaphaelAlert-Source', metadata['body'])
 
+    def test_v451_notes_describe_cleanup_without_claiming_feature_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installer = Path(tmp) / 'Raphael-Setup-4.51.0.exe'
+            installer.write_bytes(b'v451 installer fixture only')
+            metadata = build_release('4.51.0', installer, '4.50.0', {})
+            for text in (
+                'Cleaned obsolete v4.49-era build, test and developer scaffolding',
+                'version-independent',
+                'Kept the v4.49/v4.50 settings and temporary-profile migration paths',
+                'No intentional changes were made to personas, Twitch alerts, voice behaviour, visuals or the verified updater flow',
+                'maintenance release',
+            ):
+                with self.subTest(text=text):
+                    self.assertIn(text, metadata['body'])
+            self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
+            self.assertNotIn('RaphaelAlert-Source', metadata['body'])
+
     def test_disallows_duplicate_older_invalid_or_wrong_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             installer = Path(tmp) / 'Raphael-Setup-4.49.1.exe'
