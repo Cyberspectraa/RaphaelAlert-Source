@@ -1,6 +1,6 @@
 #define MyAppName "Raphael TTS"
 #ifndef MyAppVersion
-  #define MyAppVersion "4.50.0"
+  #define MyAppVersion "4.51.0"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\dist\Raphael"

@@ -3,19 +3,17 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CANDIDATE = ROOT / '.github/workflows/windows-installer-candidate.yml'
 BUILD = ROOT / '.github/workflows/windows-public-release.yml'
 PUBLISH = ROOT / '.github/workflows/windows-publish-approved.yml'
 
 
 class ReleaseBoundaryTests(unittest.TestCase):
-    def test_candidate_stays_private(self):
-        for path in (CANDIDATE, BUILD):
-            text = path.read_text(encoding='utf-8')
-            self.assertNotIn('RAPHAEL_PUBLIC_RELEASE_TOKEN', text)
-            self.assertNotIn('scripts.publish_release', text)
-            self.assertIn('contents: read', text)
-            self.assertIn('Scan installer', text)
+    def test_release_candidate_stays_private(self):
+        text = BUILD.read_text(encoding='utf-8')
+        self.assertNotIn('RAPHAEL_PUBLIC_RELEASE_TOKEN', text)
+        self.assertNotIn('scripts.publish_release', text)
+        self.assertIn('contents: read', text)
+        self.assertIn('Scan installer', text)
 
     def test_publisher_is_separate_manual_main_only_action(self):
         build = BUILD.read_text(encoding='utf-8')
@@ -33,6 +31,15 @@ class ReleaseBoundaryTests(unittest.TestCase):
         self.assertIn('scripts.publish_release', publish)
         self.assertIn('actions/download-artifact@v4', publish)
         self.assertLess(publish.index('Verify private build run'), publish.index('scripts.publish_release'))
+
+    def test_defender_signature_refresh_failure_does_not_skip_scanning(self):
+        build = BUILD.read_text(encoding='utf-8')
+        self.assertIn('Update-MpSignature -ErrorAction Stop', build)
+        self.assertIn('Defender signature refresh warning', build)
+        self.assertIn('Get-MpComputerStatus', build)
+        self.assertGreaterEqual(build.count('Start-MpScan'), 2)
+        self.assertIn('Defender detected the app; release blocked', build)
+        self.assertIn('Defender detected installer; release blocked', build)
 
     def test_candidate_builds_only_the_committed_requested_version(self):
         build = BUILD.read_text(encoding='utf-8')

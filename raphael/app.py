@@ -69,13 +69,12 @@ try:
 except Exception:
     websocket = None
 
-from always_on import TrayController, WindowsStartupManager, tray_library_available
-from runtime_paths import resource_root, install_root, user_data_root
+from always_on import TrayController, retire_windows_autostart, tray_library_available
+from runtime_paths import resource_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.50.0"
+VERSION = "4.51.0"
 BASE = resource_root()
-INSTALL_BASE = install_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
 LOG_DIR = user_data_root() / "logs"
 LOG_PATH = LOG_DIR / "raphael.log"
@@ -3894,15 +3893,13 @@ class RaphaelApp:
         self.tikfinity = Tikfinity(self.settings, self.pipeline.enqueue, self.log, self.set_connection, self.on_viewer_count)
         self.twitch = None  # Optional: Twitch must never prevent TikFinity startup.
         self._initialize_twitch()
-        self.startup_manager = WindowsStartupManager(INSTALL_BASE, self.log)
-        # v4.32.0 self-heals the old v4.31.x VBS-based HKCU Run entry and stale
-        # paths from previous extracted build folders.  This only repairs an
-        # already-present startup registration; it never enables auto-start for a
-        # user who had disabled it.
+        # v4.51 retires the old Auto Start feature. Every normal launch performs
+        # an idempotent cleanup of Raphael's historical Run/Task Scheduler/VBS
+        # registrations, but there is no remaining code path that can enable it.
         try:
-            self.startup_manager.repair_if_needed(delay_seconds=15)
+            retire_windows_autostart(self.log)
         except Exception as exc:
-            self.log.warning(f"Windows startup repair warning | error={exc!r}", gui=False)
+            self.log.warning(f"Retired Auto Start cleanup warning | error={exc!r}", gui=False)
         self.log.info("PRIVACY | stream_only=true | discord_code=absent | discord_messages=not_accessed | viewer_memory=absent | legacy_database=not_accessed", gui=False)
         self.tray = TrayController(self, self.log)
         self._build_style()
@@ -4379,7 +4376,7 @@ class RaphaelApp:
         self.auto_preset_var = tk.BooleanVar(value=bool(self.settings.get("auto_stream_profile_enabled", True)))
         self.startup_prepare_var = tk.BooleanVar(value=bool(self.settings.get("startup_auto_prepare", True)))
         ttk.Checkbutton(stream, text="Choose stream preset automatically from live viewer count", variable=self.auto_preset_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 2))
-        ttk.Checkbutton(stream, text="Prepare stream automatically when the app starts", variable=self.startup_prepare_var).grid(row=2, column=0, columnspan=2, sticky="w", pady=(3, 2))
+        ttk.Checkbutton(stream, text="Prepare stream automatically after Raphael opens", variable=self.startup_prepare_var).grid(row=2, column=0, columnspan=2, sticky="w", pady=(3, 2))
         ttk.Label(stream, text="Recommended: starts health checks and keeps the TikFinity bridge ready/retrying until TikFinity is available. No speech or test events are generated.", style="CardMuted.TLabel", wraplength=760).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 4))
         stream.columnconfigure(1, weight=1)
 
@@ -4606,7 +4603,7 @@ class RaphaelApp:
             ("Test Username Speech", self.test_username_speech_diagnostic),
             ("Test Event Safety", self.test_event_safety_diagnostic),
             ("Test Runtime State", self.test_runtime_diagnostic),
-            ("Test Startup Readiness", self.test_startup_readiness_diagnostic),
+            ("Test Stream Readiness", self.test_startup_readiness_diagnostic),
             ("Test Stream Bridge", self.test_stream_bridge_diagnostic),
             ("Test Voice", self.test_voice_diagnostic),
             ("Test TTS Resilience", self.test_tts_resilience_diagnostic),
@@ -4630,13 +4627,13 @@ class RaphaelApp:
         test_rows = (
             ("application", "Application / storage"),
             ("privacy", "Privacy boundary"),
-            ("background", "Tray / Windows auto-start"),
+            ("background", "Tray / background runtime"),
             ("always_on", "Reconnect / overload stability"),
             ("personality", "Persona wording"),
             ("username", "Username speech normalization"),
             ("safety", "Event safety / priority"),
             ("runtime", "Live runtime / workers"),
-            ("startup", "Startup readiness automation"),
+            ("startup", "Stream readiness automation"),
             ("bridge", "TikFinity stream bridge"),
             ("audio", "Audio output"),
             ("voice", "Windows TTS"),
@@ -4947,7 +4944,7 @@ class RaphaelApp:
         self._page_header(parent, "SYSTEM HEALTH", "Live status for every service Raphael depends on. Green is ready, amber is usable with a warning, and red needs attention.")
         self.health_rows = {}
         grid = self._card(parent, "LIVE COMPONENT STATUS")
-        for i, name in enumerate(("Startup readiness", "Background runtime", "Privacy boundary", "TikFinity", "Alert engine", "Windows TTS", "Audio output", "Persona Visuals", "Event queues")):
+        for i, name in enumerate(("Stream readiness", "Background runtime", "Privacy boundary", "TikFinity", "Alert engine", "Windows TTS", "Audio output", "Persona Visuals", "Event queues")):
             ttk.Label(grid, text=name, style="Card.TLabel", width=20).grid(row=i, column=0, sticky="w", pady=7)
             var = tk.StringVar(value="CHECKING…")
             lbl = tk.Label(grid, textvariable=var, bg=self.CARD, fg=self.WARN_TEXT, anchor="w", font=("Segoe UI Semibold", 10))
@@ -5095,14 +5092,11 @@ class RaphaelApp:
             worker_text = "bridge worker active" if startup_bridge.get("thread_alive") else "bridge worker idle"
         except Exception:
             worker_text = "bridge state unavailable"
-        self._set_health("Startup readiness", ("AUTO • " + worker_text) if auto_prepare else "MANUAL • automatic preparation disabled", "ok" if auto_prepare else "warn")
+        self._set_health("Stream readiness", ("AUTO • " + worker_text) if auto_prepare else "MANUAL • automatic preparation disabled", "ok" if auto_prepare else "warn")
         try:
             tray_ok = self.tray.available() if os.name == "nt" else True
-            startup_ok = self.startup_manager.is_enabled() if os.name == "nt" else True
-            if os.name == "nt" and tray_ok and startup_ok:
-                self._set_health("Background runtime", "READY • tray active-capable • Windows auto-start enabled", "ok")
-            elif os.name == "nt" and tray_ok:
-                self._set_health("Background runtime", "TRAY READY • Windows auto-start disabled", "warn")
+            if os.name == "nt" and tray_ok:
+                self._set_health("Background runtime", "READY • tray active-capable • Windows Auto Start retired", "ok")
             else:
                 self._set_health("Background runtime", "READY FOR WINDOWS" if os.name != "nt" else "TRAY BACKEND UNAVAILABLE", "ok" if os.name != "nt" else "bad")
         except Exception as exc:
@@ -5434,7 +5428,7 @@ class RaphaelApp:
 
     def _prepare_stream_startup(self):
         """Quietly arm health monitoring and the TikFinity retry worker at launch."""
-        self.log.info("Startup stream preparation requested | automatic=true")
+        self.log.info("Stream preparation requested | automatic=true")
         try:
             self.refresh_health()
         except Exception as exc:
@@ -5617,41 +5611,15 @@ class RaphaelApp:
 
     def _diag_test_background_runtime(self):
         if os.name != "nt":
-            return "PASS", "Windows tray/startup code loaded • platform-specific runtime test deferred to Windows"
+            return "PASS", "Windows tray code loaded • platform-specific runtime test deferred to Windows"
         if not tray_library_available():
             return "FAIL", "pystray/Pillow notification-area dependencies are unavailable"
-        command = self.startup_manager.command_line()
-        exe_mode = (INSTALL_BASE / "Raphael.exe").is_file()
-        if exe_mode:
-            valid_command = f'"{INSTALL_BASE / "Raphael.exe"}"' == command
-        else:
-            valid_command = "--background" in command and "pythonw" in command.lower()
-        if not valid_command:
-            return "FAIL", f"Background startup command is invalid: {safe_text(command, 180)}"
-        startup = self.startup_manager.status(force=True)
-        enabled = bool(startup.get("enabled"))
-        mechanism = str(startup.get("mechanism") or "DISABLED")
-        tray_ready = self.tray.available()
-        if not tray_ready:
+        if not self.tray.available():
             return "FAIL", "Windows notification-area backend is unavailable"
         if not hasattr(self.overlay, "last_tick_delay_ms") or not hasattr(self.audio, "_device_cache_at"):
             return "FAIL", "Background performance throttles are not available"
-        perf = "adaptive visual idle throttle • cached audio enumeration • cached startup registration"
-        if not enabled:
-            # Optional auto-start is a preference, not a runtime error.
-            return "PASS", f"system tray ready • manual background launch • Windows auto-start disabled (optional) • {perf}"
-        if mechanism == "REGISTRY RUN":
-            run_command = str(startup.get("command") or "")
-            expected = self.startup_manager.startup_entry_command(delay_seconds=15)
-            if run_command != expected:
-                return "FAIL", "Windows Run auto-start entry does not point at the current Raphael background launcher"
-            if not exe_mode and (not Path(self.startup_manager._pythonw()).is_file() or not (BASE / "raphael" / "app.py").is_file()):
-                return "FAIL", "Windows Run auto-start command points to a missing Python runtime or app.py"
-            launch_type = "Raphael.exe" if exe_mode else "direct pythonw"
-            return "PASS", f"system tray ready • Windows auto-start=REGISTRY RUN • {launch_type} launcher verified • {perf}"
-        if "BROKEN" in mechanism or "STALE" in mechanism:
-            return "FAIL", f"system tray ready • Windows auto-start registration is broken/stale • run Enable-Raphael-Autostart.bat once • {perf}"
-        return "WARN", f"system tray ready • legacy Task Scheduler/startup registration detected • enable auto-start once to migrate to the direct per-user Run entry • {perf}"
+        perf = "adaptive visual idle throttle • cached audio enumeration"
+        return "PASS", f"system tray ready • manual launch only • Windows Auto Start retired • {perf}"
 
 
     def _diag_test_always_on_stability(self):
@@ -5897,7 +5865,7 @@ class RaphaelApp:
                 f"AUTO • health monitoring armed • bridge worker={'active' if snap.get('thread_alive') else 'online'} • "
                 f"state={str(self.connection_state).upper()}",
             )
-        return "PASS", "MANUAL mode selected • startup preparation can be triggered from Dashboard → Prepare Stream"
+        return "PASS", "MANUAL mode selected • stream preparation can be triggered from Dashboard → Prepare Stream"
 
     def _diag_test_stream_bridge(self):
         if websocket is None:
@@ -6206,7 +6174,7 @@ class RaphaelApp:
         self._start_diagnostic(("runtime",), "RUNTIME STATE TEST")
 
     def test_startup_readiness_diagnostic(self):
-        self._start_diagnostic(("startup",), "STARTUP READINESS TEST")
+        self._start_diagnostic(("startup",), "STREAM READINESS TEST")
 
     def test_stream_bridge_diagnostic(self):
         self._start_diagnostic(("bridge",), "STREAM BRIDGE TEST")
@@ -6475,7 +6443,7 @@ class RaphaelApp:
             "Legacy viewer database: NOT ACCESSED",
             "", "ACTIVE CONFIGURATION (SAFE FIELDS)", "-" * 72,
             f"Stream preset: {self.settings.get('stream_profile','Normal')}",
-            f"Startup auto-prepare: {self.settings.get('startup_auto_prepare',True)}",
+            f"Prepare stream after open: {self.settings.get('startup_auto_prepare',True)}",
             f"TikFinity offline retry max: {float(self.settings.get('tikfinity_idle_retry_max_seconds',30.0)):.0f}s",
             "Alert engine: LOCAL DETERMINISTIC / NO GENERATIVE AI",
             "Model/LLM client required: False",
@@ -6536,7 +6504,7 @@ class RaphaelApp:
         self._diagnostic_running = True; self._diagnostic_results = {}
         self._diagnostic_run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
         run_id = self._diagnostic_run_id; selected = tuple(selected)
-        labels = {"application":"Application", "privacy":"Privacy Boundary", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Persona Wording", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Startup Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
+        labels = {"application":"Application", "privacy":"Privacy Boundary", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Persona Wording", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Stream Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
         functions = {"application":self._diag_test_application, "privacy":self._diag_test_privacy_boundary, "background":self._diag_test_background_runtime, "always_on":self._diag_test_always_on_stability, "personality":self._diag_test_personality, "username":self._diag_test_username_speech, "safety":self._diag_test_event_safety, "runtime":self._diag_test_runtime, "startup":self._diag_test_startup_readiness, "bridge":self._diag_test_stream_bridge, "audio":self._diag_test_audio, "voice":self._diag_test_voice, "tts_resilience":self._diag_test_tts_resilience, "visual":self._diag_test_visual, "event":self._diag_test_event, "queue":self._diag_test_queue}
         safe_selected = tuple(k for k in selected if k in functions)
         for key in labels:
@@ -6645,29 +6613,8 @@ def acquire_single_instance():
 def main():
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--background", action="store_true", default=bool(getattr(sys, "frozen", False)), help="Start Raphael hidden in the Windows system tray")
-    parser.add_argument("--install-startup", action="store_true", help="Register Raphael to start at Windows logon")
-    parser.add_argument("--remove-startup", action="store_true", help="Remove Raphael Windows auto-start registration")
-    parser.add_argument("--startup-delay", type=int, default=0, help="Delay a background startup launch by N seconds")
     args = parser.parse_args()
 
-    if args.install_startup or args.remove_startup:
-        manager = WindowsStartupManager(INSTALL_BASE)
-        try:
-            if args.install_startup:
-                manager.enable(delay_seconds=15)
-                print(f"Raphael auto-start enabled: {manager.mechanism(force=True)}")
-            else:
-                manager.disable()
-                print("Raphael auto-start removed")
-            return
-        except Exception as exc:
-            print(f"Raphael auto-start configuration failed: {exc}", file=sys.stderr)
-            raise SystemExit(1)
-
-    if args.background and args.startup_delay:
-        # HKCU Run has no native delay parameter. Delay before creating Tk/tray so
-        # Windows can finish sign-in without Raphael competing for foreground work.
-        time.sleep(max(0, min(120, int(args.startup_delay))))
     if not acquire_single_instance():
         return
     root = tk.Tk()

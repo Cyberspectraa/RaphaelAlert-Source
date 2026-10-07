@@ -76,6 +76,20 @@ def build_release(version: str, installer: Path, latest_version: str | None,
                       '- Private CI unit tests, Windows build checks, source audit and Windows Defender runner scanning passed before release preparation.',
                       '- Genuine incoming live Twitch event delivery remains unverified; local tests are not proof of a real incoming event.',
                       '- Rollback and uninstall were not re-exercised specifically for v4.50.0.'])
+    elif version == '4.51.0':
+        notes.extend(['', 'What is new in v4.51.0:',
+                      '- Retired the old Windows Auto Start feature completely.',
+                      '- Existing Raphael Run, legacy Task Scheduler and VBS Auto Start entries are removed automatically on launch.',
+                      '- Removed obsolete Auto Start registration, repair, delayed-launch, CLI and diagnostic code.',
+                      '- Clarified stream readiness wording so preparing TikFinity after Raphael opens is not confused with Windows Auto Start.',
+                      '- Removed obsolete standalone diagnostic, one-time source-import and v4.49.2-specific release tooling.',
+                      '- Removed stale applied patch artifacts and retired release-candidate tests while keeping the guarded current release pipeline.',
+                      '- Cleaned unused install-root state and stale maintenance comments without changing current personas, voices, visuals, themes, TikTok/Twitch or updater behaviour.',
+                      '', 'Testing and limitations:',
+                      '- The owner tested the private v4.51 Windows cleanup candidate and confirmed the app appears to be working normally.',
+                      '- Private CI unit tests, Windows build checks, source audit and Windows Defender runner scanning passed before release preparation.',
+                      '- Genuine incoming live Twitch event delivery remains unverified; local tests are not proof of a real incoming event.',
+                      '- Rollback and uninstall were not re-exercised specifically for v4.51.0.'])
     notes.extend(['', f'Installer SHA-256: {sha}'])
     return {'tag': f'v{version}', 'asset_name': expected_name, 'size': size,
             'sha256': sha, 'body': '\n'.join(notes)}

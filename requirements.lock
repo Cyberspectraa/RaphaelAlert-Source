@@ -1,4 +1,4 @@
-# Pinned direct build dependencies from the working v4.47.1 environment.
+# Pinned direct dependencies for reproducible Raphael Windows candidate builds.
 # Candidate build only. Review transitive wheel hashes before public release.
 websocket-client==1.9.0
 sounddevice==0.5.6

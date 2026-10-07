@@ -60,6 +60,26 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
             self.assertNotIn('RaphaelAlert-Source', metadata['body'])
 
+    def test_v451_notes_cover_cleanup_and_autostart_retirement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installer = Path(tmp) / 'Raphael-Setup-4.51.0.exe'
+            installer.write_bytes(b'v451 installer fixture only')
+            metadata = build_release('4.51.0', installer, '4.50.0', {})
+            for text in (
+                'Retired the old Windows Auto Start feature completely',
+                'Run, legacy Task Scheduler and VBS Auto Start entries',
+                'obsolete standalone diagnostic',
+                'v4.49.2-specific release tooling',
+                'current release pipeline',
+                'owner tested the private v4.51 Windows cleanup candidate',
+                'live Twitch event delivery remains unverified',
+                'Rollback and uninstall were not re-exercised specifically for v4.51.0',
+            ):
+                with self.subTest(text=text):
+                    self.assertIn(text, metadata['body'])
+            self.assertEqual(metadata['body'].count('Installer SHA-256:'), 1)
+            self.assertNotIn('RaphaelAlert-Source', metadata['body'])
+
     def test_disallows_duplicate_older_invalid_or_wrong_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             installer = Path(tmp) / 'Raphael-Setup-4.49.1.exe'
