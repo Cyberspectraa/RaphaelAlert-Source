@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "raphael"))
@@ -64,7 +64,7 @@ class RetiredAutoStartTests(unittest.TestCase):
             self.assertTrue(result["legacy_task_removed"])
             self.assertTrue(result["legacy_launcher_removed"])
             self.assertFalse(launcher.exists())
-            delete_value.assert_called_once_with(unittest.mock.ANY, "RaphaelAI")
+            delete_value.assert_called_once_with(ANY, "RaphaelAI")
             args = run_task.call_args.args[0]
             self.assertEqual(
                 args,
