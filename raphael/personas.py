@@ -315,25 +315,6 @@ def compose_moderator_join(persona, user, expression="Balanced", **_legacy) -> s
     return f"Notice. Moderator {user} has joined the stream."
 
 
-def compose_tail(persona, user, tail, expression="Balanced") -> str:
-    """Wrap a trusted deterministic event clause in the active persona cadence."""
-    persona = normalize_persona(persona)
-    expression = persona_expression(expression)
-    user = str(user or "Viewer").strip() or "Viewer"
-    tail = str(tail or "").strip()
-    if persona == "default":
-        return f"{user} {tail}".strip()
-    if persona == "hyperactive_robot":
-        robot_tail = tail
-        if robot_tail.lower().startswith("has "):
-            robot_tail = robot_tail[4:]
-            return f"Hey, {user}! You {robot_tail}".strip()
-        return f"Hey, {user}! {robot_tail}".strip()
-    if expression == "Characterful":
-        return f"Notice. The individual known as {user} {tail}".strip()
-    return f"Notice. {user} {tail}".strip()
-
-
 def compose_twitch_persona(
     persona,
     category,
