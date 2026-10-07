@@ -4376,7 +4376,7 @@ class RaphaelApp:
         self.auto_preset_var = tk.BooleanVar(value=bool(self.settings.get("auto_stream_profile_enabled", True)))
         self.startup_prepare_var = tk.BooleanVar(value=bool(self.settings.get("startup_auto_prepare", True)))
         ttk.Checkbutton(stream, text="Choose stream preset automatically from live viewer count", variable=self.auto_preset_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 2))
-        ttk.Checkbutton(stream, text="Prepare stream automatically when the app starts", variable=self.startup_prepare_var).grid(row=2, column=0, columnspan=2, sticky="w", pady=(3, 2))
+        ttk.Checkbutton(stream, text="Prepare stream automatically after Raphael opens", variable=self.startup_prepare_var).grid(row=2, column=0, columnspan=2, sticky="w", pady=(3, 2))
         ttk.Label(stream, text="Recommended: starts health checks and keeps the TikFinity bridge ready/retrying until TikFinity is available. No speech or test events are generated.", style="CardMuted.TLabel", wraplength=760).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 4))
         stream.columnconfigure(1, weight=1)
 
@@ -4603,7 +4603,7 @@ class RaphaelApp:
             ("Test Username Speech", self.test_username_speech_diagnostic),
             ("Test Event Safety", self.test_event_safety_diagnostic),
             ("Test Runtime State", self.test_runtime_diagnostic),
-            ("Test Startup Readiness", self.test_startup_readiness_diagnostic),
+            ("Test Stream Readiness", self.test_startup_readiness_diagnostic),
             ("Test Stream Bridge", self.test_stream_bridge_diagnostic),
             ("Test Voice", self.test_voice_diagnostic),
             ("Test TTS Resilience", self.test_tts_resilience_diagnostic),
@@ -4633,7 +4633,7 @@ class RaphaelApp:
             ("username", "Username speech normalization"),
             ("safety", "Event safety / priority"),
             ("runtime", "Live runtime / workers"),
-            ("startup", "Startup readiness automation"),
+            ("startup", "Stream readiness automation"),
             ("bridge", "TikFinity stream bridge"),
             ("audio", "Audio output"),
             ("voice", "Windows TTS"),
@@ -4944,7 +4944,7 @@ class RaphaelApp:
         self._page_header(parent, "SYSTEM HEALTH", "Live status for every service Raphael depends on. Green is ready, amber is usable with a warning, and red needs attention.")
         self.health_rows = {}
         grid = self._card(parent, "LIVE COMPONENT STATUS")
-        for i, name in enumerate(("Startup readiness", "Background runtime", "Privacy boundary", "TikFinity", "Alert engine", "Windows TTS", "Audio output", "Persona Visuals", "Event queues")):
+        for i, name in enumerate(("Stream readiness", "Background runtime", "Privacy boundary", "TikFinity", "Alert engine", "Windows TTS", "Audio output", "Persona Visuals", "Event queues")):
             ttk.Label(grid, text=name, style="Card.TLabel", width=20).grid(row=i, column=0, sticky="w", pady=7)
             var = tk.StringVar(value="CHECKING…")
             lbl = tk.Label(grid, textvariable=var, bg=self.CARD, fg=self.WARN_TEXT, anchor="w", font=("Segoe UI Semibold", 10))
@@ -5092,7 +5092,7 @@ class RaphaelApp:
             worker_text = "bridge worker active" if startup_bridge.get("thread_alive") else "bridge worker idle"
         except Exception:
             worker_text = "bridge state unavailable"
-        self._set_health("Startup readiness", ("AUTO • " + worker_text) if auto_prepare else "MANUAL • automatic preparation disabled", "ok" if auto_prepare else "warn")
+        self._set_health("Stream readiness", ("AUTO • " + worker_text) if auto_prepare else "MANUAL • automatic preparation disabled", "ok" if auto_prepare else "warn")
         try:
             tray_ok = self.tray.available() if os.name == "nt" else True
             if os.name == "nt" and tray_ok:
@@ -5428,7 +5428,7 @@ class RaphaelApp:
 
     def _prepare_stream_startup(self):
         """Quietly arm health monitoring and the TikFinity retry worker at launch."""
-        self.log.info("Startup stream preparation requested | automatic=true")
+        self.log.info("Stream preparation requested | automatic=true")
         try:
             self.refresh_health()
         except Exception as exc:
@@ -5865,7 +5865,7 @@ class RaphaelApp:
                 f"AUTO • health monitoring armed • bridge worker={'active' if snap.get('thread_alive') else 'online'} • "
                 f"state={str(self.connection_state).upper()}",
             )
-        return "PASS", "MANUAL mode selected • startup preparation can be triggered from Dashboard → Prepare Stream"
+        return "PASS", "MANUAL mode selected • stream preparation can be triggered from Dashboard → Prepare Stream"
 
     def _diag_test_stream_bridge(self):
         if websocket is None:
@@ -6174,7 +6174,7 @@ class RaphaelApp:
         self._start_diagnostic(("runtime",), "RUNTIME STATE TEST")
 
     def test_startup_readiness_diagnostic(self):
-        self._start_diagnostic(("startup",), "STARTUP READINESS TEST")
+        self._start_diagnostic(("startup",), "STREAM READINESS TEST")
 
     def test_stream_bridge_diagnostic(self):
         self._start_diagnostic(("bridge",), "STREAM BRIDGE TEST")
@@ -6443,7 +6443,7 @@ class RaphaelApp:
             "Legacy viewer database: NOT ACCESSED",
             "", "ACTIVE CONFIGURATION (SAFE FIELDS)", "-" * 72,
             f"Stream preset: {self.settings.get('stream_profile','Normal')}",
-            f"Startup auto-prepare: {self.settings.get('startup_auto_prepare',True)}",
+            f"Prepare stream after open: {self.settings.get('startup_auto_prepare',True)}",
             f"TikFinity offline retry max: {float(self.settings.get('tikfinity_idle_retry_max_seconds',30.0)):.0f}s",
             "Alert engine: LOCAL DETERMINISTIC / NO GENERATIVE AI",
             "Model/LLM client required: False",
@@ -6504,7 +6504,7 @@ class RaphaelApp:
         self._diagnostic_running = True; self._diagnostic_results = {}
         self._diagnostic_run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
         run_id = self._diagnostic_run_id; selected = tuple(selected)
-        labels = {"application":"Application", "privacy":"Privacy Boundary", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Persona Wording", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Startup Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
+        labels = {"application":"Application", "privacy":"Privacy Boundary", "background":"Background Runtime", "always_on":"Always-On Stability", "personality":"Persona Wording", "username":"Username Speech", "safety":"Event Safety", "runtime":"Runtime State", "startup":"Stream Readiness", "bridge":"Stream Bridge", "audio":"Audio", "voice":"Voice", "tts_resilience":"TTS Resilience", "visual":"Visual", "event":"Event Pipeline", "queue":"Queue"}
         functions = {"application":self._diag_test_application, "privacy":self._diag_test_privacy_boundary, "background":self._diag_test_background_runtime, "always_on":self._diag_test_always_on_stability, "personality":self._diag_test_personality, "username":self._diag_test_username_speech, "safety":self._diag_test_event_safety, "runtime":self._diag_test_runtime, "startup":self._diag_test_startup_readiness, "bridge":self._diag_test_stream_bridge, "audio":self._diag_test_audio, "voice":self._diag_test_voice, "tts_resilience":self._diag_test_tts_resilience, "visual":self._diag_test_visual, "event":self._diag_test_event, "queue":self._diag_test_queue}
         safe_selected = tuple(k for k in selected if k in functions)
         for key in labels:
