@@ -47,12 +47,41 @@ def _plan_dynamic(text: str):
     return ("dynamic", _clean_spaces(text))
 
 
-def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None):
-    """Return fixed/dynamic segments for one composed Raphael alert.
+_GENERIC_EVENT_LINES = {
+    "follow": "tiktok_follow_{expression}",
+    "follow_batch": "tiktok_follow_batch_{expression}",
+    "gift": "tiktok_gift_{expression}",
+    "gift_batch": "tiktok_gift_batch_{expression}",
+    "moderator_join": "moderator_{expression}",
+    "twitch_follow": "twitch_follow_{expression}",
+    "twitch_subscription": "twitch_sub_{expression}",
+    "twitch_gift_subscription": "twitch_giftsub_{expression}",
+    "twitch_raid": "twitch_raid_{expression}",
+    "twitch_cheer": "twitch_cheer_{expression}",
+    "twitch_redemption": "twitch_redeem_{expression}",
+}
 
-    The wording composer remains the source of truth. This function only
-    identifies safe pieces that can be substituted by the pre-generated pack.
-    If a pattern is unknown, callers should fall back to normal Windows TTS.
+
+def _expression_key(value) -> str:
+    shown = str(value or "Balanced").strip().casefold()
+    return shown if shown in {"precise", "balanced", "characterful"} else "balanced"
+
+
+def _generic_event_line(label: str, expression) -> str | None:
+    template = _GENERIC_EVENT_LINES.get(str(label or "").strip().casefold())
+    if not template:
+        return None
+    return template.format(expression=_expression_key(expression))
+
+
+def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None, expression="Balanced"):
+    """Return a custom-first speech plan for one Raphael alert.
+
+    Fixed Raphael clips are preferred for the sentence structure. Windows TTS is
+    reserved for unpredictable values such as usernames, gift details, counts,
+    and reward titles. If wording changes unexpectedly for a known event, a
+    generic custom Raphael event line is still preferred over falling all the
+    way back to Windows TTS.
     """
     text = _clean_spaces(spoken)
     label = str(event_label or "").strip().casefold()
@@ -62,21 +91,29 @@ def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None):
     if exact:
         return [_plan_fixed(exact)]
 
+    generic = _generic_event_line(label, expression)
+
     if label == "moderator_join":
         match = re.search(r"Moderator\s+(.+?)\s+(?:has\s+)?joined the stream\.", text, re.I)
         if match:
             return [
-                _plan_fixed("core_notice"),
+                _plan_fixed("stitch_individual_known_as"),
                 _plan_dynamic("Moderator " + match.group(1)),
                 _plan_fixed("stitch_moderator_suffix"),
             ]
 
-    if label in {"follow", "follow_batch"}:
+    if label == "follow":
         match = re.search(
             r"^Notice\.\s+The individual known as\s+(.+?)\s+has followed the stream\.",
             text,
             re.I,
         )
+        if not match:
+            match = re.search(
+                r"^Notice\.\s+(.+?)\s+(?:has\s+)?followed the stream\.",
+                text,
+                re.I,
+            )
         if match:
             return [
                 _plan_fixed("stitch_individual_known_as"),
@@ -84,68 +121,46 @@ def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None):
                 _plan_fixed("stitch_follow_suffix"),
             ]
 
-        match = re.search(
-            r"^Notice\.\s+(.+?)\s+(?:has\s+)?followed the stream\.",
-            text,
-            re.I,
-        )
-        if match:
-            return [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(match.group(1)),
-                _plan_fixed("stitch_follow_suffix"),
-            ]
+    if label == "follow_batch":
+        # During bursts, names/counts can be long and rapidly changing. Prefer a
+        # clean fully-custom batch acknowledgement instead of making most of the
+        # line fall back to Windows TTS.
+        return [_plan_fixed(generic)] if generic else None
 
-    if label in {"gift", "gift_batch"}:
+    if label == "gift":
         match = re.search(
             r"^Notice\.\s+(?:The individual known as\s+)?(.+?)\s+(?:has\s+)?sent\s+(.+?)\.",
             text,
             re.I,
         )
         if match:
-            plan = [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(f"{match.group(1)} sent {match.group(2)}."),
+            return [
+                _plan_fixed("stitch_individual_known_as"),
+                _plan_dynamic(match.group(1)),
+                _plan_fixed("stitch_gift_suffix"),
+                _plan_dynamic(match.group(2)),
             ]
-            if "Contribution acknowledged." in text:
-                plan.append(_plan_fixed("core_contribution_acknowledged"))
-            if "Thank you." in text:
-                plan.append(_plan_fixed("core_thank_you"))
-            return plan
 
-        match = re.search(r"^Notice\.\s+Gifts have been received from\s+(.+?)\.", text, re.I)
-        if match:
-            plan = [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(f"Gifts have been received from {match.group(1)}."),
-            ]
-            if "Contributions acknowledged." in text:
-                plan.append(_plan_dynamic("Contributions acknowledged."))
-            if "Thank you all." in text:
-                plan.append(_plan_fixed("core_thank_you_all"))
-            return plan
+    if label == "gift_batch":
+        return [_plan_fixed(generic)] if generic else None
 
     if label == "twitch_follow":
         match = re.search(r"^Notice\.\s+Twitch follow from\s+(.+?)\.", text, re.I)
         if match:
-            plan = [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(f"{match.group(1)} followed on Twitch."),
+            return [
+                _plan_fixed("stitch_individual_known_as"),
+                _plan_dynamic(match.group(1)),
+                _plan_fixed("stitch_twitch_follow_suffix"),
             ]
-            if "Welcome." in text:
-                plan.append(_plan_fixed("core_welcome"))
-            return plan
 
     if label == "twitch_subscription":
         match = re.search(r"^Notice\.\s+(.+?)\s+subscribed on Twitch\.", text, re.I)
         if match:
-            plan = [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(f"{match.group(1)} subscribed on Twitch."),
+            return [
+                _plan_fixed("stitch_individual_known_as"),
+                _plan_dynamic(match.group(1)),
+                _plan_fixed("stitch_twitch_sub_suffix"),
             ]
-            if "Contribution acknowledged." in text:
-                plan.append(_plan_fixed("core_contribution_acknowledged"))
-            return plan
 
     if label == "twitch_gift_subscription":
         match = re.search(
@@ -153,16 +168,11 @@ def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None):
             text,
             re.I,
         )
-        if match:
-            plan = [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(
-                    f"{match.group(1)} gifted {match.group(2)} Twitch {match.group(3)}."
-                ),
+        if match and generic:
+            return [
+                _plan_fixed(generic),
+                _plan_dynamic(f"{match.group(1)}, {match.group(2)} {match.group(3)}."),
             ]
-            if "Contribution acknowledged." in text:
-                plan.append(_plan_fixed("core_contribution_acknowledged"))
-            return plan
 
     if label == "twitch_raid":
         match = re.search(
@@ -173,7 +183,8 @@ def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None):
         if match:
             return [
                 _plan_fixed("stitch_raid_from"),
-                _plan_dynamic(f"{match.group(1)}, with {match.group(2)} {match.group(3)}."),
+                _plan_dynamic(match.group(1)),
+                _plan_dynamic(f"with {match.group(2)} {match.group(3)}."),
                 _plan_fixed("stitch_raid_suffix"),
             ]
 
@@ -183,14 +194,11 @@ def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None):
             text,
             re.I,
         )
-        if match:
-            plan = [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(f"{match.group(1)} cheered {match.group(2)} Bits on Twitch."),
+        if match and generic:
+            return [
+                _plan_fixed(generic),
+                _plan_dynamic(f"{match.group(1)}, {match.group(2)} Bits."),
             ]
-            if "Contribution acknowledged." in text:
-                plan.append(_plan_fixed("core_contribution_acknowledged"))
-            return plan
 
     if label == "twitch_redemption":
         match = re.search(
@@ -199,13 +207,15 @@ def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None):
             re.I,
         )
         if match:
-            plan = [
-                _plan_fixed("core_notice"),
-                _plan_dynamic(f"{match.group(1)} redeemed {match.group(2)}."),
+            return [
+                _plan_fixed("stitch_individual_known_as"),
+                _plan_dynamic(match.group(1)),
+                _plan_fixed("stitch_redeem_suffix"),
+                _plan_dynamic(f"Reward: {match.group(2)}."),
             ]
-            if "Request registered." in text:
-                plan.append(_plan_fixed("core_request_registered"))
-            return plan
+
+    if generic:
+        return [_plan_fixed(generic)]
 
     return None
 
@@ -486,6 +496,7 @@ class CustomVoicePackRuntime:
                     spoken,
                     event_label,
                     exact_text_to_id=self._text_to_id,
+                    expression=self.settings.get("persona_expression", "Balanced"),
                 )
                 if not plan:
                     self.log.info(
@@ -517,7 +528,11 @@ class CustomVoicePackRuntime:
                 audio = self.audio.apply_echo(audio, 48000)
                 audio = self.audio.apply_voice_gain(audio)
 
-                self.speech.last_voice_desc = "Raphael Custom Voice Pack + Windows dynamic"
+                fixed_segments = sum(1 for kind, _value in plan if kind == "fixed")
+                dynamic_segments = len(plan) - fixed_segments
+                self.speech.last_voice_desc = (
+                    f"Raphael Custom Voice Pack ({fixed_segments} fixed / {dynamic_segments} dynamic)"
+                )
                 self.speech.state_cb("speaking")
                 self.audio.play_array(audio, 48000, "persona_voice")
                 self.log.info(
