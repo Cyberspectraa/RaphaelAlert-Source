@@ -18,7 +18,7 @@
   "audio_output": "Default audio device",
   "alert_sound_enabled": true,
   "alert_sound_volume": 0.28,
-  "assistant_persona": "default",
+  "assistant_persona": "raphael",
   "persona_expression": "Balanced",
   "default_voice_gender": "Female",
   "normalize_usernames_for_speech": true,
@@ -57,6 +57,6 @@
   "follow_duplicate_cooldown_minutes": 10,
   "announce_moderator_joins": false,
   "moderator_join_cooldown_minutes": 20,
-  "custom_voice_enabled": false,
+  "custom_voice_enabled": true,
   "custom_voice_pack_path": ""
 }
