@@ -71,11 +71,13 @@ except Exception:
     websocket = None
 
 from always_on import TrayController, retire_windows_autostart, tray_library_available
-from runtime_paths import resource_root, user_data_root
+from runtime_paths import resource_root, user_data_root, install_root
 
-APP_NAME = "Raphael TTS"
-VERSION = "4.51.0"
+DEV_BUILD = True
+APP_NAME = "Raphael TTS Dev"
+VERSION = "4.51.0-dev.1"
 BASE = resource_root()
+DEV_VOICE_PACK_PATH = install_root() / "raphael.voicepack.zip"
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
 LOG_DIR = user_data_root() / "logs"
 LOG_PATH = LOG_DIR / "raphael.log"
@@ -129,11 +131,11 @@ def _resolve_persistent_data_dir():
     if os.name == "nt":
         local = os.environ.get("LOCALAPPDATA")
         if local:
-            return Path(local).expanduser() / "RaphaelTTS"
+            return Path(local).expanduser() / "RaphaelTTSDev"
         user_profile = os.environ.get("USERPROFILE")
         if user_profile:
-            return Path(user_profile).expanduser() / "AppData" / "Local" / "RaphaelTTS"
-        return Path.home() / "AppData" / "Local" / "RaphaelTTS"
+            return Path(user_profile).expanduser() / "AppData" / "Local" / "RaphaelTTSDev"
+        return Path.home() / "AppData" / "Local" / "RaphaelTTSDev"
     return BASE / "data"
 
 
@@ -178,11 +180,11 @@ DEFAULTS = {
     "audio_output": "Default audio device",
     "alert_sound_enabled": True,
     "alert_sound_volume": 0.28,
-    "assistant_persona": "default",
+    "assistant_persona": "raphael",
     "persona_expression": "Balanced",
     "default_voice_gender": "Female",
-    "custom_voice_enabled": False,
-    "custom_voice_pack_path": "",
+    "custom_voice_enabled": True,
+    "custom_voice_pack_path": str(DEV_VOICE_PACK_PATH) if DEV_VOICE_PACK_PATH.is_file() else "",
     "normalize_usernames_for_speech": True,
     "username_safety_filter_enabled": True,
     "username_safety_extra_blocked_terms": "",
@@ -573,6 +575,14 @@ def load_settings():
             data["username_safety_filter_enabled"] = True
         if "username_safety_extra_blocked_terms" not in loaded:
             data["username_safety_extra_blocked_terms"] = ""
+    if DEV_BUILD:
+        # Dev is intentionally Raphael-only and keeps experimental custom voice
+        # work isolated from the normal application's settings/data.
+        data["assistant_persona"] = "raphael"
+        data["custom_voice_enabled"] = True
+        configured_pack = Path(str(data.get("custom_voice_pack_path") or "")).expanduser()
+        if (not configured_pack.is_file()) and DEV_VOICE_PACK_PATH.is_file():
+            data["custom_voice_pack_path"] = str(DEV_VOICE_PACK_PATH)
     save_settings(data, make_backup=False)
     return data
 
@@ -4165,7 +4175,7 @@ class RaphaelApp:
         ttk.Label(toolbar, text="Detailed tests: Advanced → Diagnostics", style="Muted.TLabel").pack(side="left", padx=(12, 0))
         ttk.Button(toolbar, text="Save", style="Accent.TButton", command=self.save_config).pack(side="right")
         quick_persona = ttk.Combobox(
-            toolbar, textvariable=self.persona_var, values=persona_choices(),
+            toolbar, textvariable=self.persona_var, values=(("Raphael",) if DEV_BUILD else persona_choices()),
             state="readonly", width=20,
         )
         quick_persona.pack(side="right", padx=(8, 6))
@@ -4360,7 +4370,7 @@ class RaphaelApp:
         self.persona_box = ttk.Combobox(
             persona_card,
             textvariable=self.persona_var,
-            values=persona_choices(),
+            values=(("Raphael",) if DEV_BUILD else persona_choices()),
             state="readonly",
             width=28,
         )
@@ -4472,14 +4482,14 @@ class RaphaelApp:
         row += 1
 
         self.custom_voice_enabled_var = tk.BooleanVar(
-            value=bool(self.settings.get("custom_voice_enabled", False))
+            value=True if DEV_BUILD else bool(self.settings.get("custom_voice_enabled", False))
         )
         self.custom_voice_path_var = tk.StringVar(
             value=str(self.settings.get("custom_voice_pack_path", ""))
         )
         ttk.Checkbutton(
             voice,
-            text="Use custom Raphael voice pack when the Raphael persona is active",
+            text=("Custom Raphael voice pack (DEV - always enabled)" if DEV_BUILD else "Use custom Raphael voice pack when the Raphael persona is active"),
             variable=self.custom_voice_enabled_var,
             command=self.refresh_custom_voice_status,
         ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(2, 5))
@@ -5301,10 +5311,10 @@ class RaphaelApp:
             for key, ent in self.entries.items():
                 updated[key] = self._typed(key, ent.get().strip())
             updated["audio_output"] = self.audio_var.get() or "Default audio device"
-            updated["assistant_persona"] = persona_id_from_label(self.persona_var.get())
+            updated["assistant_persona"] = "raphael" if DEV_BUILD else persona_id_from_label(self.persona_var.get())
             updated["persona_expression"] = persona_expression({"persona_expression": self.personality_var.get()})
             updated["default_voice_gender"] = default_voice_gender(self.default_voice_gender_var.get())
-            updated["custom_voice_enabled"] = bool(self.custom_voice_enabled_var.get())
+            updated["custom_voice_enabled"] = True if DEV_BUILD else bool(self.custom_voice_enabled_var.get())
             updated["custom_voice_pack_path"] = str(self.custom_voice_path_var.get() or "").strip()[:2048]
             updated["normalize_usernames_for_speech"] = bool(self.username_speech_var.get())
             updated["username_safety_filter_enabled"] = bool(self.username_safety_var.get())
