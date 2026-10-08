@@ -1,0 +1,56 @@
+name: Raphael Dev Windows build
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dev-candidate:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+
+      - name: Build Raphael Dev
+        shell: pwsh
+        run: ./scripts/build-windows-dev.ps1
+
+      - name: Inspect Windows Defender verdict
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scan = (Resolve-Path 'dist/RaphaelDev').Path
+          try {
+            Update-MpSignature -ErrorAction Stop
+            Write-Host 'Defender signature refresh completed.'
+          } catch {
+            Write-Warning "Defender signature refresh warning: $($_.Exception.Message). Continuing with installed signatures."
+          }
+          $defender = Get-MpComputerStatus
+          Write-Host "Defender status | antivirus=$($defender.AntivirusEnabled) | signatures=$($defender.AntivirusSignatureVersion)"
+          Start-MpScan -ScanType CustomScan -ScanPath $scan
+          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'RaphaelDev' })
+          if ($hits.Count -gt 0) {
+            $hits | Format-List | Out-String | Write-Host
+            throw 'Defender detection: Dev candidate blocked'
+          }
+
+      - name: Upload private Dev build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raphael-Dev-Windows
+          path: dist/RaphaelDev/
+          retention-days: 7
