@@ -16,5 +16,5 @@ def install_root() -> Path:
 
 def user_data_root() -> Path:
     if os.name == 'nt':
-        return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'RaphaelTTS'
-    return Path.home() / '.local' / 'share' / 'RaphaelTTS'
+        return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'RaphaelTTSDev'
+    return Path.home() / '.local' / 'share' / 'RaphaelTTSDev'
