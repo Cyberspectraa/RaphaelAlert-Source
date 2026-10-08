@@ -1,163 +1,115 @@
+import hashlib
+import json
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
 
 from raphael.custom_voice_pack import build_hybrid_plan
+from raphael.personalized_voice import PersonalizedVoicePack, speech_key
 
 
-class CustomVoicePlanTests(unittest.TestCase):
-    def test_exact_pack_line_wins(self):
+EVENT_IDS = {
+    "follow": "tiktok_follow",
+    "follow_batch": "tiktok_follow_batch",
+    "gift": "tiktok_gift",
+    "gift_batch": "tiktok_gift_batch",
+    "moderator_join": "moderator",
+    "twitch_follow": "twitch_follow",
+    "twitch_subscription": "twitch_sub",
+    "twitch_gift_subscription": "twitch_giftsub",
+    "twitch_raid": "twitch_raid",
+    "twitch_cheer": "twitch_cheer",
+    "twitch_redemption": "twitch_redeem",
+}
+
+
+class CompleteRecordingPlanTests(unittest.TestCase):
+    def test_all_supported_live_events_use_only_a_fixed_recording(self):
+        for label, stem in EVENT_IDS.items():
+            for expression in ("Precise", "Balanced", "Characterful"):
+                with self.subTest(event=label, expression=expression):
+                    plan = build_hybrid_plan(
+                        "Notice. Alice has done a stream thing.",
+                        label,
+                        expression=expression,
+                    )
+                    self.assertEqual(
+                        plan, [("fixed", stem + "_" + expression.lower())]
+                    )
+                    self.assertNotIn("dynamic", [segment[0] for segment in plan])
+
+    def test_exact_main_pack_line_preferred(self):
         plan = build_hybrid_plan(
-            "Notice. Speech system test successful.",
+            " NOTICE. Speech system TEST successful. ",
             "diagnostic_queue",
             exact_text_to_id={
-                "Notice. Speech system test successful.": "system_test_success",
+                speech_key("Notice. Speech system test successful."): "system_test_success",
             },
         )
         self.assertEqual(plan, [("fixed", "system_test_success")])
 
-    def test_tiktok_follow_only_renders_username_dynamically(self):
+    def test_full_personalized_clip_overrides_generic(self):
+        text = "Notice. Alice has followed the stream. Welcome."
         plan = build_hybrid_plan(
-            "Notice. Example Viewer has followed the stream. Welcome.",
-            "follow",
-            expression="Balanced",
-        )
-        self.assertEqual(
-            plan,
-            [
-                ("fixed", "stitch_individual_known_as"),
-                ("dynamic", "Example Viewer"),
-                ("fixed", "stitch_follow_suffix"),
-            ],
-        )
-
-    def test_follow_batch_is_fully_custom_voice(self):
-        plan = build_hybrid_plan(
-            "Notice. 8 individuals have followed the stream. Welcome.",
+            text,
             "follow_batch",
             expression="Balanced",
+            personalized_text_to_id={speech_key(text): "personal_alice_follow"},
         )
-        self.assertEqual(plan, [("fixed", "tiktok_follow_batch_balanced")])
+        self.assertEqual(plan, [("personalized", "personal_alice_follow")])
 
-    def test_gift_keeps_only_sender_and_gift_detail_dynamic(self):
-        plan = build_hybrid_plan(
-            "Notice. Example Viewer has sent 3 Roses. Contribution acknowledged. Thank you.",
-            "gift",
-            expression="Characterful",
-        )
-        self.assertEqual(
-            plan,
-            [
-                ("fixed", "stitch_individual_known_as"),
-                ("dynamic", "Example Viewer"),
-                ("fixed", "stitch_gift_suffix"),
-                ("dynamic", "3 Roses"),
-            ],
-        )
-
-    def test_gift_batch_is_fully_custom_voice(self):
-        plan = build_hybrid_plan(
-            "Notice. Gifts have been received from 4 individuals. Thank you all.",
-            "gift_batch",
-            expression="Characterful",
-        )
-        self.assertEqual(plan, [("fixed", "tiktok_gift_batch_characterful")])
-
-    def test_moderator_uses_custom_sentence_around_name(self):
-        plan = build_hybrid_plan(
-            "Notice. Moderator Example Mod has joined the stream. Authority confirmed.",
-            "moderator_join",
-            expression="Balanced",
-        )
-        self.assertEqual(plan[0], ("fixed", "stitch_individual_known_as"))
-        self.assertEqual(plan[1], ("dynamic", "Moderator Example Mod"))
-        self.assertEqual(plan[2], ("fixed", "stitch_moderator_suffix"))
-
-    def test_twitch_follow_only_renders_username_dynamically(self):
-        plan = build_hybrid_plan(
-            "Notice. Twitch follow from Example Viewer. Welcome.",
-            "twitch_follow",
-            expression="Balanced",
-        )
-        self.assertEqual(
-            plan,
-            [
-                ("fixed", "stitch_individual_known_as"),
-                ("dynamic", "Example Viewer"),
-                ("fixed", "stitch_twitch_follow_suffix"),
-            ],
-        )
-
-    def test_twitch_subscription_only_renders_username_dynamically(self):
-        plan = build_hybrid_plan(
-            "Notice. Example Viewer subscribed on Twitch. Contribution acknowledged.",
-            "twitch_subscription",
-            expression="Characterful",
-        )
-        self.assertEqual(
-            plan,
-            [
-                ("fixed", "stitch_individual_known_as"),
-                ("dynamic", "Example Viewer"),
-                ("fixed", "stitch_twitch_sub_suffix"),
-            ],
-        )
-
-    def test_twitch_gift_sub_uses_custom_event_line(self):
-        plan = build_hybrid_plan(
-            "Notice. Example Viewer gifted 5 Twitch subscriptions. Contribution acknowledged.",
-            "twitch_gift_subscription",
-            expression="Balanced",
-        )
-        self.assertEqual(plan[0], ("fixed", "twitch_giftsub_balanced"))
-        self.assertEqual(plan[1], ("dynamic", "Example Viewer, 5 subscriptions."))
-
-    def test_twitch_raid_uses_custom_stitching(self):
-        plan = build_hybrid_plan(
-            "Notice. Raider raided with 25 viewers. Incoming audience registered.",
-            "twitch_raid",
-            expression="Characterful",
-        )
-        self.assertEqual(plan[0], ("fixed", "stitch_raid_from"))
-        self.assertEqual(plan[1], ("dynamic", "Raider"))
-        self.assertEqual(plan[2], ("dynamic", "with 25 viewers."))
-        self.assertEqual(plan[3], ("fixed", "stitch_raid_suffix"))
-
-    def test_twitch_cheer_uses_custom_event_line(self):
-        plan = build_hybrid_plan(
-            "Notice. Example Viewer cheered 500 Bits on Twitch. Contribution acknowledged.",
-            "twitch_cheer",
-            expression="Balanced",
-        )
-        self.assertEqual(plan[0], ("fixed", "twitch_cheer_balanced"))
-        self.assertEqual(plan[1], ("dynamic", "Example Viewer, 500 Bits."))
-
-    def test_twitch_redemption_keeps_name_and_title_as_small_dynamic_inserts(self):
-        plan = build_hybrid_plan(
-            "Notice. Example Viewer redeemed Hydrate on Twitch. Request registered.",
-            "twitch_redemption",
-            expression="Balanced",
-        )
-        self.assertEqual(
-            plan,
-            [
-                ("fixed", "stitch_individual_known_as"),
-                ("dynamic", "Example Viewer"),
-                ("fixed", "stitch_redeem_suffix"),
-                ("dynamic", "Reward: Hydrate."),
-            ],
-        )
-
-    def test_known_event_unknown_wording_still_prefers_custom_voice(self):
-        plan = build_hybrid_plan(
-            "Unexpected wording from an otherwise known event.",
-            "twitch_cheer",
-            expression="Precise",
-        )
-        self.assertEqual(plan, [("fixed", "twitch_cheer_precise")])
-
-    def test_unknown_event_still_falls_back(self):
+    def test_unknown_event_uses_existing_fallback(self):
         self.assertIsNone(
-            build_hybrid_plan("Something unexpected.", "unknown_event")
+            build_hybrid_plan("Queue test one.", "diagnostic_queue")
         )
+
+
+class PersonalizedVoicePackTests(unittest.TestCase):
+    def test_full_line_matches_ignoring_spacing_and_case(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "personalized.voicepack.zip"
+            audio = b"RIFF" + b"\0" * 140
+            line = "Notice. Alice has followed the stream. Welcome."
+            manifest = {
+                "format": "CharacterVoiceLabVoicePack",
+                "format_version": 1,
+                "character": {"id": "raphael", "name": "Raphael"},
+                "lines": [{
+                    "id": "personal_alice_follow",
+                    "text": line,
+                    "file": "audio/personal_alice_follow.wav",
+                    "bytes": len(audio),
+                    "sha256": hashlib.sha256(audio).hexdigest(),
+                }],
+            }
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("manifest.json", json.dumps(manifest))
+                archive.writestr("audio/personal_alice_follow.wav", audio)
+
+            instance = PersonalizedVoicePack()
+            instance.load(path, lambda _path: {"valid": True})
+            self.assertEqual(
+                instance.match(" NOTICE.   alice HAS followed the stream. Welcome. "),
+                "personal_alice_follow",
+            )
+            self.assertIsNone(instance.match("Notice. Bob has followed the stream. Welcome."))
+            instance.close()
+
+    def test_personalized_pack_refuses_other_character(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "personalized.voicepack.zip"
+            manifest = {
+                "format": "CharacterVoiceLabVoicePack",
+                "format_version": 1,
+                "character": {"id": "other_persona", "name": "Other"},
+                "lines": [],
+            }
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("manifest.json", json.dumps(manifest))
+            instance = PersonalizedVoicePack()
+            with self.assertRaises(ValueError):
+                instance.load(path, lambda _path: {"valid": True})
 
 
 if __name__ == "__main__":
