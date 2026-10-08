@@ -56,7 +56,5 @@
   "follow_batch_max_seconds": 3,
   "follow_duplicate_cooldown_minutes": 10,
   "announce_moderator_joins": false,
-  "moderator_join_cooldown_minutes": 20,
-  "custom_voice_enabled": false,
-  "custom_voice_pack_path": ""
+  "moderator_join_cooldown_minutes": 20
 }
