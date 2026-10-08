@@ -250,9 +250,9 @@ class CustomVoicePackRuntime:
     def _cache_root():
         local = os.environ.get("LOCALAPPDATA")
         if local:
-            root = Path(local).expanduser() / "RaphaelTTS" / "custom_voice_cache"
+            root = Path(local).expanduser() / "RaphaelTTSDev" / "custom_voice_cache"
         else:
-            root = Path.home() / ".raphael_tts" / "custom_voice_cache"
+            root = Path.home() / ".raphael_tts_dev" / "custom_voice_cache"
         root.mkdir(parents=True, exist_ok=True)
         return root
 
