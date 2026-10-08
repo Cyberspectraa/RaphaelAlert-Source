@@ -21,6 +21,8 @@ import threading
 import zipfile
 from pathlib import Path
 
+from personalized_voice import PersonalizedVoicePack, speech_key
+
 try:
     import numpy as np
 except Exception:
@@ -74,150 +76,24 @@ def _generic_event_line(label: str, expression) -> str | None:
     return template.format(expression=_expression_key(expression))
 
 
-def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None, expression="Balanced"):
-    """Return a custom-first speech plan for one Raphael alert.
-
-    Fixed Raphael clips are preferred for the sentence structure. Windows TTS is
-    reserved for unpredictable values such as usernames, gift details, counts,
-    and reward titles. If wording changes unexpectedly for a known event, a
-    generic custom Raphael event line is still preferred over falling all the
-    way back to Windows TTS.
-    """
-    text = _clean_spaces(spoken)
+def build_hybrid_plan(spoken, event_label, *, exact_text_to_id=None, expression="Balanced",
+                      personalized_text_to_id=None):
+    """Complete recorded sentences only: exact personalized first, generic next."""
+    key = speech_key(spoken)
+    personal_id = (personalized_text_to_id or {}).get(key)
+    if personal_id:
+        return [("personalized", personal_id)]
+    line_id = (exact_text_to_id or {}).get(key)
+    if line_id:
+        return [("fixed", line_id)]
     label = str(event_label or "").strip().casefold()
-    exact_text_to_id = exact_text_to_id or {}
-
-    exact = exact_text_to_id.get(text)
-    if exact:
-        return [_plan_fixed(exact)]
-
-    generic = _generic_event_line(label, expression)
-
-    if label == "moderator_join":
-        match = re.search(r"Moderator\s+(.+?)\s+(?:has\s+)?joined the stream\.", text, re.I)
-        if match:
-            return [
-                _plan_fixed("stitch_individual_known_as"),
-                _plan_dynamic("Moderator " + match.group(1)),
-                _plan_fixed("stitch_moderator_suffix"),
-            ]
-
-    if label == "follow":
-        match = re.search(
-            r"^Notice\.\s+The individual known as\s+(.+?)\s+has followed the stream\.",
-            text,
-            re.I,
-        )
-        if not match:
-            match = re.search(
-                r"^Notice\.\s+(.+?)\s+(?:has\s+)?followed the stream\.",
-                text,
-                re.I,
-            )
-        if match:
-            return [
-                _plan_fixed("stitch_individual_known_as"),
-                _plan_dynamic(match.group(1)),
-                _plan_fixed("stitch_follow_suffix"),
-            ]
-
-    if label == "follow_batch":
-        # During bursts, names/counts can be long and rapidly changing. Prefer a
-        # clean fully-custom batch acknowledgement instead of making most of the
-        # line fall back to Windows TTS.
-        return [_plan_fixed(generic)] if generic else None
-
-    if label == "gift":
-        match = re.search(
-            r"^Notice\.\s+(?:The individual known as\s+)?(.+?)\s+(?:has\s+)?sent\s+(.+?)\.",
-            text,
-            re.I,
-        )
-        if match:
-            return [
-                _plan_fixed("stitch_individual_known_as"),
-                _plan_dynamic(match.group(1)),
-                _plan_fixed("stitch_gift_suffix"),
-                _plan_dynamic(match.group(2)),
-            ]
-
-    if label == "gift_batch":
-        return [_plan_fixed(generic)] if generic else None
-
-    if label == "twitch_follow":
-        match = re.search(r"^Notice\.\s+Twitch follow from\s+(.+?)\.", text, re.I)
-        if match:
-            return [
-                _plan_fixed("stitch_individual_known_as"),
-                _plan_dynamic(match.group(1)),
-                _plan_fixed("stitch_twitch_follow_suffix"),
-            ]
-
-    if label == "twitch_subscription":
-        match = re.search(r"^Notice\.\s+(.+?)\s+subscribed on Twitch\.", text, re.I)
-        if match:
-            return [
-                _plan_fixed("stitch_individual_known_as"),
-                _plan_dynamic(match.group(1)),
-                _plan_fixed("stitch_twitch_sub_suffix"),
-            ]
-
-    if label == "twitch_gift_subscription":
-        match = re.search(
-            r"^Notice\.\s+(.+?)\s+gifted\s+(\d+)\s+Twitch\s+(subscription|subscriptions)\.",
-            text,
-            re.I,
-        )
-        if match and generic:
-            return [
-                _plan_fixed(generic),
-                _plan_dynamic(f"{match.group(1)}, {match.group(2)} {match.group(3)}."),
-            ]
-
-    if label == "twitch_raid":
-        match = re.search(
-            r"^Notice\.\s+(.+?)\s+raided with\s+(\d+)\s+(viewer|viewers)\.",
-            text,
-            re.I,
-        )
-        if match:
-            return [
-                _plan_fixed("stitch_raid_from"),
-                _plan_dynamic(match.group(1)),
-                _plan_dynamic(f"with {match.group(2)} {match.group(3)}."),
-                _plan_fixed("stitch_raid_suffix"),
-            ]
-
-    if label == "twitch_cheer":
-        match = re.search(
-            r"^Notice\.\s+(.+?)\s+cheered\s+(\d+)\s+Bits on Twitch\.",
-            text,
-            re.I,
-        )
-        if match and generic:
-            return [
-                _plan_fixed(generic),
-                _plan_dynamic(f"{match.group(1)}, {match.group(2)} Bits."),
-            ]
-
-    if label == "twitch_redemption":
-        match = re.search(
-            r"^Notice\.\s+(.+?)\s+redeemed\s+(.+?)\s+on Twitch\.",
-            text,
-            re.I,
-        )
-        if match:
-            return [
-                _plan_fixed("stitch_individual_known_as"),
-                _plan_dynamic(match.group(1)),
-                _plan_fixed("stitch_redeem_suffix"),
-                _plan_dynamic(f"Reward: {match.group(2)}."),
-            ]
-
-    if generic:
-        return [_plan_fixed(generic)]
-
-    return None
+    template = _GENERIC_EVENT_LINES.get(label)
+    if not template:
+        return None
+    emotion = str(expression or "Balanced").strip().casefold()
+    if emotion not in {"precise", "balanced", "characterful"}:
+        emotion = "balanced"
+    return [("fixed", template.format(expression=emotion))]
 
 
 class CustomVoicePackRuntime:
@@ -235,14 +111,18 @@ class CustomVoicePackRuntime:
         self._text_to_id = {}
         self._pack_key = ""
         self._ffmpeg = shutil.which("ffmpeg")
+        self._personalized = PersonalizedVoicePack()
 
     def update(self, settings):
         with self._lock:
             old_path = str(self.settings.get("custom_voice_pack_path") or "")
+            old_personal = str(self.settings.get("custom_voice_personalized_pack_path") or "")
             self.settings = settings
             new_path = str(settings.get("custom_voice_pack_path") or "")
             if old_path != new_path:
                 self._close_pack()
+            if old_personal != str(settings.get("custom_voice_personalized_pack_path") or ""):
+                self._personalized.close()
 
     def _close_pack(self):
         if self._zip is not None:
@@ -375,7 +255,7 @@ class CustomVoicePackRuntime:
             lines[line_id] = dict(row)
             text = _clean_spaces(row.get("text") or "")
             if text and text not in text_to_id:
-                text_to_id[text] = line_id
+                text_to_id[speech_key(text)] = line_id
 
         pack_key = hashlib.sha256(
             manifest_raw + str(path.stat().st_size).encode("ascii")
@@ -479,71 +359,73 @@ class CustomVoicePackRuntime:
                     pass
 
     def try_speak(self, spoken, event_label):
-        """Play a hybrid custom voice cycle; return False for normal TTS fallback."""
+        """Choose one complete custom recording; never stitch a Windows voice."""
         if not self._enabled():
             return False
         if np is None:
-            self.log.warning(
-                "Custom Raphael voice unavailable; numpy is missing. Falling back to Windows TTS.",
-                gui=False,
-            )
+            self.log.warning("Raphael custom voice unavailable: NumPy missing.", gui=False)
             return False
-
         with self._lock:
             try:
-                self._ensure_loaded()
-                plan = build_hybrid_plan(
-                    spoken,
-                    event_label,
-                    exact_text_to_id=self._text_to_id,
-                    expression=self.settings.get("persona_expression", "Balanced"),
-                )
-                if not plan:
-                    self.log.info(
-                        f"Custom Raphael voice fallback | event={event_label!r} | reason=no_safe_plan",
-                        gui=False,
-                    )
-                    return False
+                if not self._ffmpeg:
+                    self._ffmpeg = shutil.which("ffmpeg")
+                if not self._ffmpeg:
+                    raise CustomVoicePackError("FFmpeg is required for recorded Raphael clips")
 
-                for kind, value in plan:
-                    if kind == "fixed" and value not in self._lines:
-                        self.log.info(
-                            f"Custom Raphael voice fallback | event={event_label!r} | "
-                            f"reason=missing_line | line_id={value!r}",
+                try:
+                    self._personalized.load(
+                        self.settings.get("custom_voice_personalized_pack_path"),
+                        self.validate_candidate,
+                    )
+                except Exception as exc:
+                    self.log.warning(f"Personalized pack invalid; using generic clips: {exc!r}", gui=False)
+                    self._personalized.close()
+
+                line_id = self._personalized.match(spoken)
+                if line_id:
+                    wav = self._personalized.wav(line_id, self._ffmpeg, self._cache_root())
+                    source = "personalized"
+                else:
+                    self._ensure_loaded()
+                    plan = build_hybrid_plan(
+                        spoken, event_label,
+                        exact_text_to_id=self._text_to_id,
+                        expression=self.settings.get("persona_expression", "Balanced"),
+                    )
+                    if not plan:
+                        return False
+                    line_id = plan[0][1]
+                    if line_id not in self._lines:
+                        self.log.warning(
+                            f"Missing Raphael recording {line_id!r}; using standard TTS.",
                             gui=False,
                         )
                         return False
+                    wav = self._line_wav(line_id)
+                    source = "instant"
 
-                chunks = []
-                silence = np.zeros((int(48000 * 0.055), 1), dtype=np.int16)
-                for index, (kind, value) in enumerate(plan):
-                    chunks.append(self._read_segment(kind, value))
-                    if index < len(plan) - 1:
-                        chunks.append(silence)
-
-                audio = np.concatenate(chunks, axis=0) if len(chunks) > 1 else chunks[0]
+                audio, rate = self.audio.read_wav(wav)
                 characterizer = getattr(self.audio, "apply_voice_character", None)
                 if callable(characterizer):
-                    audio = characterizer(audio, 48000)
-                audio = self.audio.apply_echo(audio, 48000)
+                    audio = characterizer(audio, rate)
+                audio = self.audio.apply_echo(audio, rate)
                 audio = self.audio.apply_voice_gain(audio)
-
-                fixed_segments = sum(1 for kind, _value in plan if kind == "fixed")
-                dynamic_segments = len(plan) - fixed_segments
-                self.speech.last_voice_desc = (
-                    f"Raphael Custom Voice Pack ({fixed_segments} fixed / {dynamic_segments} dynamic)"
-                )
+                self.speech.last_voice_desc = f"Raphael recorded ({source})"
                 self.speech.state_cb("speaking")
-                self.audio.play_array(audio, 48000, "persona_voice")
+                try:
+                    self.audio.play_array(audio, rate, "persona_voice")
+                finally:
+                    self.speech.state_cb("idle")
                 self.log.info(
-                    f"Custom Raphael voice complete | event={event_label!r} | "
-                    f"segments={len(plan)} | chars={len(str(spoken))}",
+                    f"Raphael recorded alert | source={source} | event={event_label!r} "
+                    f"| id={line_id!r}",
                     gui=False,
                 )
                 return True
             except Exception as exc:
+                self.speech.state_cb("idle")
                 self.log.warning(
-                    f"Custom Raphael voice failed; falling back to Windows TTS | "
+                    f"Recorded Raphael voice failed; standard TTS fallback | "
                     f"event={event_label!r} | error={exc!r}",
                     gui=False,
                 )
