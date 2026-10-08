@@ -11,7 +11,7 @@ class DevBuildContractTests(unittest.TestCase):
         cache = (ROOT / "raphael" / "custom_voice_pack.py").read_text(encoding="utf-8")
         self.assertIn('DEV_BUILD = True', app)
         self.assertIn('APP_NAME = "Raphael TTS Dev"', app)
-        self.assertIn('VERSION = "4.51.0-dev.1"', app)
+        self.assertIn('VERSION = "4.52.0-dev.1"', app)
         self.assertIn('RaphaelTTSDev', runtime)
         self.assertIn('RaphaelTTSDev', cache)
 
