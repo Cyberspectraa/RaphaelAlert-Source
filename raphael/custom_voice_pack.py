@@ -21,7 +21,10 @@ import threading
 import zipfile
 from pathlib import Path
 
-from personalized_voice import PersonalizedVoicePack, speech_key
+try:
+    from .personalized_voice import PersonalizedVoicePack, speech_key
+except ImportError:  # Windows app launches the module as a flat script.
+    from personalized_voice import PersonalizedVoicePack, speech_key
 
 try:
     import numpy as np
@@ -373,10 +376,13 @@ class CustomVoicePackRuntime:
                     raise CustomVoicePackError("FFmpeg is required for recorded Raphael clips")
 
                 try:
-                    self._personalized.load(
-                        self.settings.get("custom_voice_personalized_pack_path"),
-                        self.validate_candidate,
-                    )
+                    base_pack_path = str(self.settings.get("custom_voice_pack_path") or "").strip()
+                    personal_path = self.settings.get("custom_voice_personalized_pack_path")
+                    if not personal_path and base_pack_path:
+                        personal_path = str(
+                            Path(base_pack_path).expanduser().parent / "personalized.voicepack.zip"
+                        )
+                    self._personalized.load(personal_path, self.validate_candidate)
                 except Exception as exc:
                     self.log.warning(f"Personalized pack invalid; using generic clips: {exc!r}", gui=False)
                     self._personalized.close()
