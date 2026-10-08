@@ -75,7 +75,7 @@ from runtime_paths import resource_root, user_data_root, install_root
 
 DEV_BUILD = True
 APP_NAME = "Raphael TTS Dev"
-VERSION = "4.51.0-dev.1"
+VERSION = "4.52.0-dev.1"
 BASE = resource_root()
 DEV_VOICE_PACK_PATH = install_root() / "raphael.voicepack.zip"
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
