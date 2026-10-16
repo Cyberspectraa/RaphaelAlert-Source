@@ -4455,7 +4455,9 @@ class RaphaelApp:
             bridge,
             text=(
                 "Raphael uses Streamer.bot only as the supported local handoff to TikFinity's chatbot. "
-                "No TikTok password or session token is stored by Raphael."
+                "Enable Streamer.bot's WebSocket Server on localhost (default port 8080). For this preview, "
+                "do not enable 'Enforce authentication for all requests'. No TikTok password or session token "
+                "is stored by Raphael."
             ),
             style="CardMuted.TLabel",
             wraplength=840,
