@@ -120,13 +120,6 @@ class StreamerBotClient:
         return {"ok": True, "action_id": str(match.get("id") or ""), "action_name": self.action_name}
 
     def send_message(self, message: str) -> None:
-        if not self.bridge_verified():
-            error = "Outbound bridge has not been verified; click Test Bridge first"
-            with self._lock:
-                self.last_error = error
-            if callable(callback):
-                callback(False, error, context)
-            return False
         cleaned = _clean_message(message)
         if not cleaned:
             raise BridgeError("Refusing to send an empty chat message")
@@ -211,6 +204,13 @@ class OutboundChatBridge:
         if not bool(settings.get("moderation_enabled", False)):
             if callable(callback):
                 callback(False, "Live Guardian is disabled", context)
+            return False
+        if not self.bridge_verified():
+            error = "Outbound bridge has not been verified; click Test Bridge first"
+            with self._lock:
+                self.last_error = error
+            if callable(callback):
+                callback(False, error, context)
             return False
         cleaned = _clean_message(message)
         if not cleaned:
