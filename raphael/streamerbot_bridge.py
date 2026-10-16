@@ -235,6 +235,11 @@ class OutboundChatBridge:
                 if wait > 0:
                     self.stop_event.wait(wait)
                 if self.stop_event.is_set():
+                    error = "Guardian chat bridge is stopping"
+                    continue
+                settings = self._settings_snapshot()
+                if not bool(settings.get("moderation_enabled", False)):
+                    error = "Live Guardian was disabled before delivery"
                     continue
                 self._client().send_message(message)
                 success = True
