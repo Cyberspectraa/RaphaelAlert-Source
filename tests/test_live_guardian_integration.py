@@ -55,6 +55,11 @@ class LiveGuardianIntegrationTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, lowered)
 
+    def test_guardian_output_is_rate_limited_and_can_be_stopped(self):
+        self.assertIn('"moderation_outbound_gap_seconds": 15.0', self.app)
+        self.assertIn("max(15.0, min(60.0", self.bridge)
+        self.assertIn("Live Guardian was disabled before delivery", self.bridge)
+
     def test_three_warning_limit_is_fixed_in_engine(self):
         self.assertIn("_WARNING_LIMIT = 3", self.guardian)
         self.assertIn("Warning 3/3", self.guardian)
