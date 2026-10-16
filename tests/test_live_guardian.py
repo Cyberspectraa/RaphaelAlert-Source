@@ -121,6 +121,15 @@ class LiveGuardianTests(unittest.TestCase):
         self.assertEqual([a.kind for a in followups], ["escalation"])
         self.assertIn("Please mute them if appropriate", followups[0].message)
 
+    def test_repeated_moderator_activity_refreshes_presence_without_log_spam(self):
+        guardian = LiveGuardian(self.settings())
+        guardian.handle_event("member", chat("m1", "goodmod", mod=True), now=10)
+        guardian.handle_event("chat", chat("m1", "goodmod", "hello", mod=True), now=20)
+        snapshot = guardian.snapshot(now=20)
+        self.assertEqual(snapshot["active_moderators"], 1)
+        mentions = [row for row in snapshot["activity"] if "Moderator present: @goodmod" in row[1]]
+        self.assertEqual(len(mentions), 1)
+
     def test_expired_mod_is_not_tagged(self):
         guardian = LiveGuardian(self.settings(moderation_mod_presence_seconds=60))
         guardian.handle_event("member", chat("m1", "oldmod", mod=True), now=1)
