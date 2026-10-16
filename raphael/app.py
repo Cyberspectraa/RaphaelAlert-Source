@@ -4473,7 +4473,7 @@ class RaphaelApp:
         ttk.Button(setup, text="Send LIVE Test Message", command=self.send_guardian_live_test).pack(side="left", padx=(8, 0))
         bridge.columnconfigure(1, weight=1)
 
-        session = self._card(body, "CURRENT LIVE SESSION")
+        session = self._card(body, "CURRENT GUARDIAN SESSION")
         self.guardian_mods_var = tk.StringVar(value="Active moderators: none")
         self.guardian_warnings_var = tk.StringVar(value="Warnings: none")
         ttk.Label(session, textvariable=self.guardian_mods_var, style="Card.TLabel", wraplength=840).pack(anchor="w", pady=(0, 4))
@@ -4481,6 +4481,12 @@ class RaphaelApp:
         tools = ttk.Frame(session, style="Card.TFrame")
         tools.pack(fill="x", pady=(0, 8))
         ttk.Button(tools, text="Reset Session Warnings", style="Secondary.TButton", command=self.reset_guardian_session).pack(side="left")
+        ttk.Label(
+            session,
+            text="Use Reset Session Warnings when starting a new LIVE. Raphael does not clear warning state on a brief TikFinity disconnect.",
+            style="CardMuted.TLabel",
+            wraplength=840,
+        ).pack(anchor="w", pady=(0, 8))
         ttk.Button(tools, text="Refresh", style="Ghost.TButton", command=self._refresh_guardian_view).pack(side="left", padx=(8, 0))
         self.guardian_activity_box = tk.Text(
             session, height=9, wrap="word", state="disabled",
