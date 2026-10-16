@@ -234,7 +234,7 @@ DEFAULTS = {
     "moderation_mod_presence_seconds": 600.0,
     "moderation_streamerbot_ws": "ws://127.0.0.1:8080/",
     "moderation_streamerbot_action": "Raphael TikFinity Chat Message",
-    "moderation_outbound_gap_seconds": 3.0,
+    "moderation_outbound_gap_seconds": 15.0,
 }
 
 
@@ -4463,7 +4463,7 @@ class RaphaelApp:
         row = 1
         row = self._entry(bridge, row, "Streamer.bot WebSocket", "moderation_streamerbot_ws")
         row = self._entry(bridge, row, "Streamer.bot action name", "moderation_streamerbot_action")
-        row = self._entry(bridge, row, "Minimum seconds between outgoing messages", "moderation_outbound_gap_seconds")
+        row = self._entry(bridge, row, "Seconds between outgoing messages (minimum 15)", "moderation_outbound_gap_seconds")
         setup = ttk.Frame(bridge, style="Card.TFrame")
         setup.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         ttk.Button(setup, text="Copy Streamer.bot C# Action", command=self.copy_guardian_streamerbot_code).pack(side="left")
@@ -5517,7 +5517,7 @@ class RaphaelApp:
             updated["moderation_repeat_window_seconds"] = max(5.0, min(120.0, float(updated.get("moderation_repeat_window_seconds", 20.0))))
             updated["moderation_warning_cooldown_seconds"] = max(2.0, min(120.0, float(updated.get("moderation_warning_cooldown_seconds", 8.0))))
             updated["moderation_mod_presence_seconds"] = max(60.0, min(1800.0, float(updated.get("moderation_mod_presence_seconds", 600.0))))
-            updated["moderation_outbound_gap_seconds"] = max(1.5, min(30.0, float(updated.get("moderation_outbound_gap_seconds", 3.0))))
+            updated["moderation_outbound_gap_seconds"] = max(15.0, min(60.0, float(updated.get("moderation_outbound_gap_seconds", 15.0))))
             try:
                 updated["moderation_streamerbot_ws"] = validate_local_ws_url(updated.get("moderation_streamerbot_ws", ""))
             except BridgeError as exc:
