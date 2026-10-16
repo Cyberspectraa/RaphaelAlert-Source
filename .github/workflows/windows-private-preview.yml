@@ -1,0 +1,81 @@
+name: Private v4.52 preview download
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  private-preview:
+    if: github.ref == 'refs/heads/feature/v4.52.0-live-guardian'
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+
+      - name: Verify private v4.52 preview source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Get-Content -Path 'raphael/app.py' -Raw -Encoding utf8
+          if (-not $source.Contains('VERSION = "4.52.0"')) { throw 'This workflow only builds the private v4.52.0 preview branch' }
+          if ($env:GITHUB_REPOSITORY -ne 'Cyberspectraa/RaphaelAlert-Source') { throw 'Unexpected repository' }
+
+      - name: Build private preview
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: Attempt Defender scan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scan = (Resolve-Path 'dist/Raphael').Path
+          try {
+            Update-MpSignature -ErrorAction Stop
+          } catch {
+            Write-Warning "Defender signature refresh warning: $($_.Exception.Message)"
+          }
+          $defender = Get-MpComputerStatus
+          Write-Host "Defender status | antivirus=$($defender.AntivirusEnabled) | signatures=$($defender.AntivirusSignatureVersion)"
+          if (-not $defender.AntivirusEnabled) {
+            Write-Warning 'Defender unavailable on this GitHub runner. Preview remains PRIVATE and UNVERIFIED.'
+            exit 0
+          }
+          Start-MpScan -ScanType CustomScan -ScanPath $scan
+          $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael' })
+          if ($hits.Count -gt 0) {
+            $hits | Format-List | Out-String | Write-Host
+            throw 'Defender detection: private preview blocked'
+          }
+          Write-Host 'Defender scan completed without detected Raphael threats.'
+
+      - name: Package private preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'Raphael-v4.52.0-Live-Guardian-PRIVATE-UNVERIFIED.zip'
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path 'dist/Raphael/*' -DestinationPath $zip -CompressionLevel Optimal
+          $digest = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path 'private-preview-sha256.txt' -Value "$digest  $zip" -Encoding ascii
+          Write-Host "Private preview ZIP SHA-256: $digest"
+
+      - name: Create private draft release download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "private-v4.52.0-preview-$env:GITHUB_RUN_ID"
+          $zip = 'Raphael-v4.52.0-Live-Guardian-PRIVATE-UNVERIFIED.zip'
+          gh release create $tag $zip 'private-preview-sha256.txt' --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --draft --prerelease --title "PRIVATE v4.52.0 Live Guardian preview" --notes "Private owner-test build only. This is not a public Raphael release. The draft release is used only because GitHub Actions artifact storage quota is currently full."
