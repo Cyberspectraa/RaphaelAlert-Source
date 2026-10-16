@@ -19,6 +19,13 @@ def chat(user_id="u1", handle="viewer", text="hello", *, mod=False, owner=False)
     }
 
 
+def deliver(guardian, actions, *, success=True, now=100):
+    followups = []
+    for action in actions:
+        followups.extend(guardian.confirm_delivery(action, success, now=now))
+    return followups
+
+
 class LiveGuardianTests(unittest.TestCase):
     def settings(self, **extra):
         base = {
@@ -33,6 +40,12 @@ class LiveGuardianTests(unittest.TestCase):
         }
         base.update(extra)
         return base
+
+    def warn_and_deliver(self, guardian, text, event_now, delivery_now):
+        actions = guardian.handle_event("chat", chat(text=text), now=event_now)
+        self.assertEqual(len(actions), 1)
+        followups = deliver(guardian, actions, now=delivery_now)
+        return actions[0], followups
 
     def test_rules_are_named_and_bounded(self):
         rules = parse_rules("No links :: discord.gg, example.com\nplain blocked phrase")
@@ -49,44 +62,74 @@ class LiveGuardianTests(unittest.TestCase):
         self.assertEqual(ident.handle, "Mod.Name")
         self.assertTrue(ident.is_moderator)
 
-    def test_three_warnings_then_pending_escalation_without_mod(self):
+    def test_three_delivered_warnings_then_pending_escalation_without_mod(self):
         guardian = LiveGuardian(self.settings())
-        one = guardian.handle_event("chat", chat(text="join discord.gg/test"), now=10)
-        two = guardian.handle_event("chat", chat(text="discord.gg again"), now=13)
-        three = guardian.handle_event("chat", chat(text="discord.gg third"), now=16)
-        self.assertEqual([a.warning_count for a in one + two + three if a.kind == "warning"], [1, 2, 3])
-        self.assertEqual(len([a for a in three if a.kind == "escalation"]), 0)
-        self.assertEqual(guardian.snapshot(now=16)["pending_escalations"], 1)
+        a1, f1 = self.warn_and_deliver(guardian, "discord.gg/1", 10, 10.5)
+        a2, f2 = self.warn_and_deliver(guardian, "discord.gg/2", 13, 13.5)
+        a3, f3 = self.warn_and_deliver(guardian, "discord.gg/3", 16, 16.5)
+        self.assertEqual([a1.warning_count, a2.warning_count, a3.warning_count], [1, 2, 3])
+        self.assertEqual(f1 + f2 + f3, [])
+        snap = guardian.snapshot(now=17)
+        self.assertEqual(snap["warnings"][0]["count"], 3)
+        self.assertEqual(snap["pending_escalations"], 1)
+
+    def test_failed_warning_delivery_does_not_advance_count(self):
+        guardian = LiveGuardian(self.settings())
+        actions = guardian.handle_event("chat", chat(text="discord.gg"), now=10)
+        self.assertEqual(actions[0].warning_count, 1)
+        deliver(guardian, actions, success=False, now=11)
+        snap = guardian.snapshot(now=12)
+        self.assertEqual(snap["warning_users"], 0)
+        self.assertEqual(snap["warnings_inflight"], 0)
+        again = guardian.handle_event("chat", chat(text="discord.gg again"), now=13)
+        self.assertEqual(again[0].warning_count, 1)
 
     def test_pending_escalation_waits_for_a_real_moderator_event(self):
         guardian = LiveGuardian(self.settings())
         for i, now in enumerate((10, 13, 16)):
-            guardian.handle_event("chat", chat(text=f"discord.gg/{i}"), now=now)
+            action, followups = self.warn_and_deliver(guardian, f"discord.gg/{i}", now, now + 0.5)
+            self.assertEqual(followups, [])
         self.assertEqual(guardian.handle_event("member", chat("x", "normal", mod=False), now=20), [])
         actions = guardian.handle_event("member", chat("m1", "goodmod", mod=True), now=21)
         self.assertEqual(len(actions), 1)
         self.assertEqual(actions[0].kind, "escalation")
         self.assertIn("@goodmod", actions[0].message)
         self.assertIn("@viewer", actions[0].message)
-        self.assertEqual(guardian.snapshot(now=21)["pending_escalations"], 0)
+        self.assertEqual(guardian.snapshot(now=21)["pending_escalations"], 1)
+        deliver(guardian, actions, success=True, now=22)
+        self.assertEqual(guardian.snapshot(now=22)["pending_escalations"], 0)
 
-    def test_recent_mod_gets_immediate_third_warning_escalation(self):
+    def test_failed_escalation_remains_pending(self):
+        guardian = LiveGuardian(self.settings())
+        for i, now in enumerate((10, 13, 16)):
+            self.warn_and_deliver(guardian, f"follow me {i}", now, now + 0.5)
+        escalation = guardian.handle_event("member", chat("m1", "goodmod", mod=True), now=20)
+        deliver(guardian, escalation, success=False, now=21)
+        self.assertEqual(guardian.snapshot(now=21)["pending_escalations"], 1)
+        retry = guardian.handle_event("chat", chat("m1", "goodmod", "checking", mod=True), now=22)
+        self.assertEqual(len(retry), 1)
+        self.assertEqual(retry[0].kind, "escalation")
+
+    def test_recent_mod_gets_escalation_only_after_third_warning_delivers(self):
         guardian = LiveGuardian(self.settings())
         guardian.handle_event("member", chat("m1", "active_mod", mod=True), now=5)
-        guardian.handle_event("chat", chat(text="follow me please"), now=10)
-        guardian.handle_event("chat", chat(text="follow me now"), now=13)
-        actions = guardian.handle_event("chat", chat(text="follow me again"), now=16)
-        self.assertEqual([a.kind for a in actions], ["warning", "escalation"])
-        self.assertIn("Please mute them if appropriate", actions[1].message)
+        self.warn_and_deliver(guardian, "follow me please", 10, 10.5)
+        self.warn_and_deliver(guardian, "follow me now", 13, 13.5)
+        third = guardian.handle_event("chat", chat(text="follow me again"), now=16)
+        self.assertEqual([a.kind for a in third], ["warning"])
+        followups = deliver(guardian, third, now=16.5)
+        self.assertEqual([a.kind for a in followups], ["escalation"])
+        self.assertIn("Please mute them if appropriate", followups[0].message)
 
     def test_expired_mod_is_not_tagged(self):
         guardian = LiveGuardian(self.settings(moderation_mod_presence_seconds=60))
         guardian.handle_event("member", chat("m1", "oldmod", mod=True), now=1)
-        guardian.handle_event("chat", chat(text="follow me"), now=100)
-        guardian.handle_event("chat", chat(text="follow me"), now=103)
-        actions = guardian.handle_event("chat", chat(text="follow me"), now=106)
-        self.assertEqual([a.kind for a in actions], ["warning"])
-        self.assertEqual(guardian.snapshot(now=106)["pending_escalations"], 1)
+        self.warn_and_deliver(guardian, "follow me one", 100, 100.5)
+        self.warn_and_deliver(guardian, "follow me two", 103, 103.5)
+        third = guardian.handle_event("chat", chat(text="follow me three"), now=106)
+        followups = deliver(guardian, third, now=106.5)
+        self.assertEqual(followups, [])
+        self.assertEqual(guardian.snapshot(now=107)["pending_escalations"], 1)
 
     def test_mods_owner_and_explicit_handles_are_exempt(self):
         guardian = LiveGuardian(self.settings(moderation_exempt_handles="trusted.bot"))
@@ -95,9 +138,10 @@ class LiveGuardianTests(unittest.TestCase):
         self.assertEqual(guardian.handle_event("chat", chat("e", "trusted.bot", "discord.gg"), now=30), [])
         self.assertEqual(guardian.snapshot(now=30)["warning_users"], 0)
 
-    def test_warning_cooldown_prevents_rapid_double_count(self):
+    def test_warning_cooldown_starts_after_successful_delivery(self):
         guardian = LiveGuardian(self.settings(moderation_warning_cooldown_seconds=10))
-        self.assertEqual(len(guardian.handle_event("chat", chat(text="discord.gg"), now=10)), 1)
+        actions = guardian.handle_event("chat", chat(text="discord.gg"), now=10)
+        deliver(guardian, actions, now=11)
         self.assertEqual(guardian.handle_event("chat", chat(text="discord.gg"), now=12), [])
         self.assertEqual(guardian.snapshot(now=12)["warnings"][0]["count"], 1)
 
