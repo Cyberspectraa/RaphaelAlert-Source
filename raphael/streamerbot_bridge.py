@@ -176,15 +176,19 @@ class OutboundChatBridge:
     def probe(self) -> dict:
         return self._client().probe()
 
-    def enqueue(self, message: str) -> bool:
+    def enqueue(self, message: str, *, context=None, callback=None) -> bool:
         settings = self._settings_snapshot()
         if not bool(settings.get("moderation_enabled", False)):
+            if callable(callback):
+                callback(False, "Live Guardian is disabled", context)
             return False
         cleaned = _clean_message(message)
         if not cleaned:
+            if callable(callback):
+                callback(False, "Empty Guardian chat message", context)
             return False
         try:
-            self.jobs.put_nowait(cleaned)
+            self.jobs.put_nowait((cleaned, context, callback))
             return True
         except queue.Full:
             with self._lock:
@@ -192,6 +196,8 @@ class OutboundChatBridge:
                 self.last_error = "Guardian chat queue is full"
             if self.log:
                 self.log.warning("Live Guardian chat message dropped | reason=queue_full", gui=False)
+            if callable(callback):
+                callback(False, "Guardian chat queue is full", context)
             return False
 
     def snapshot(self) -> dict:
@@ -214,6 +220,9 @@ class OutboundChatBridge:
             if item is None:
                 self.jobs.task_done()
                 break
+            message, context, callback = item
+            success = False
+            error = ""
             try:
                 settings = self._settings_snapshot()
                 try:
@@ -227,7 +236,8 @@ class OutboundChatBridge:
                     self.stop_event.wait(wait)
                 if self.stop_event.is_set():
                     continue
-                self._client().send_message(item)
+                self._client().send_message(message)
+                success = True
                 with self._lock:
                     self.sent += 1
                     self.last_sent_at = time.monotonic()
@@ -235,13 +245,20 @@ class OutboundChatBridge:
                 if self.log:
                     self.log.info("Live Guardian chat message sent via Streamer.bot", gui=False)
             except Exception as exc:
+                error = str(exc)[:220]
                 with self._lock:
                     self.failed += 1
-                    self.last_error = str(exc)[:220]
+                    self.last_error = error
                 if self.log:
                     self.log.warning(
                         f"Live Guardian chat send failed | error={str(exc)[:220]!r}",
                         gui=False,
                     )
             finally:
+                if callable(callback):
+                    try:
+                        callback(success, error, context)
+                    except Exception as exc:
+                        if self.log:
+                            self.log.warning(f"Live Guardian delivery callback failed | error={str(exc)[:180]!r}", gui=False)
                 self.jobs.task_done()
