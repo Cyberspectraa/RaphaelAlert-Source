@@ -56,5 +56,16 @@
   "follow_batch_max_seconds": 3,
   "follow_duplicate_cooldown_minutes": 10,
   "announce_moderator_joins": false,
-  "moderator_join_cooldown_minutes": 20
+  "moderator_join_cooldown_minutes": 20,
+  "moderation_enabled": false,
+  "moderation_rules_text": "",
+  "moderation_exempt_handles": "",
+  "moderation_repeat_spam_enabled": true,
+  "moderation_repeat_count": 3,
+  "moderation_repeat_window_seconds": 20,
+  "moderation_warning_cooldown_seconds": 8,
+  "moderation_mod_presence_seconds": 600,
+  "moderation_streamerbot_ws": "ws://127.0.0.1:8080/",
+  "moderation_streamerbot_action": "Raphael TikFinity Chat Message",
+  "moderation_outbound_gap_seconds": 3
 }
