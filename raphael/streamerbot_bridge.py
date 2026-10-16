@@ -1,1 +1,247 @@
-"""Local Streamer.bot bridge used by Raphael Live Guardian.\n\nTikFinity documents custom chatbot messages via Streamer.bot. Raphael therefore\ninvokes one user-created Streamer.bot action by name and passes a single\n"message" argument. The bridge is deliberately restricted to localhost.\n"""\nfrom __future__ import annotations\n\nimport json\nimport queue\nimport threading\nimport time\nimport uuid\nfrom urllib.parse import urlparse\n\ntry:\n    import websocket\nexcept Exception:\n    websocket = None\n\n\nclass BridgeError(RuntimeError):\n    pass\n\n\ndef validate_local_ws_url(value: str) -> str:\n    raw = str(value or "").strip() or "ws://127.0.0.1:8080/"\n    try:\n        parsed = urlparse(raw)\n    except Exception:\n        raise BridgeError("Invalid Streamer.bot WebSocket URL") from None\n    if parsed.scheme != "ws":\n        raise BridgeError("Streamer.bot bridge must use local ws://")\n    host = (parsed.hostname or "").strip().lower()\n    if host not in {"127.0.0.1", "localhost", "::1"}:\n        raise BridgeError("Streamer.bot bridge is restricted to this computer")\n    try:\n        port = parsed.port or 8080\n    except ValueError:\n        raise BridgeError("Invalid Streamer.bot WebSocket port") from None\n    if not 1 <= port <= 65535:\n        raise BridgeError("Invalid Streamer.bot WebSocket port")\n    path = parsed.path or "/"\n    if parsed.query or parsed.fragment or parsed.username or parsed.password:\n        raise BridgeError("Streamer.bot WebSocket URL contains unsupported fields")\n    shown_host = f"[{host}]" if ":" in host else host\n    return f"ws://{shown_host}:{port}{path}"\n\n\ndef _clean_message(value: str) -> str:\n    text = " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())\n    return text[:220]\n\n\nclass StreamerBotClient:\n    def __init__(self, url: str, action_name: str, timeout: float = 4.0):\n        self.url = validate_local_ws_url(url)\n        self.action_name = str(action_name or "").strip()[:100]\n        self.timeout = max(1.0, min(10.0, float(timeout)))\n        if not self.action_name:\n            raise BridgeError("Streamer.bot action name is required")\n\n    def _connect(self):\n        if websocket is None:\n            raise BridgeError("websocket-client package is unavailable")\n        try:\n            ws = websocket.create_connection(self.url, timeout=self.timeout)\n            ws.settimeout(self.timeout)\n            return ws\n        except Exception:\n            raise BridgeError("Could not connect to the local Streamer.bot WebSocket server") from None\n\n    @staticmethod\n    def _recv_json(ws):\n        try:\n            raw = ws.recv()\n            value = json.loads(raw)\n            return value if isinstance(value, dict) else {}\n        except Exception:\n            raise BridgeError("Streamer.bot returned an invalid or timed-out response") from None\n\n    def _request(self, payload: dict) -> dict:\n        ws = self._connect()\n        request_id = str(payload.get("id") or uuid.uuid4())\n        payload = dict(payload, id=request_id)\n        try:\n            # Streamer.bot begins with a Hello frame. Ignore it and any unrelated\n            # event frames while waiting for our request id.\n            try:\n                first = self._recv_json(ws)\n            except BridgeError:\n                first = {}\n            if first.get("id") == request_id:\n                return first\n            ws.send(json.dumps(payload, ensure_ascii=True, separators=(",", ":")))\n            for _ in range(8):\n                response = self._recv_json(ws)\n                if str(response.get("id") or "") == request_id:\n                    return response\n            raise BridgeError("Streamer.bot did not answer the Raphael request")\n        finally:\n            try:\n                ws.close()\n            except Exception:\n                pass\n\n    def probe(self) -> dict:\n        response = self._request({"request": "GetActions"})\n        if str(response.get("status") or "").lower() != "ok":\n            raise BridgeError("Streamer.bot rejected the action-list request")\n        actions = response.get("actions") if isinstance(response.get("actions"), list) else []\n        match = next((\n            action for action in actions\n            if isinstance(action, dict) and str(action.get("name") or "") == self.action_name\n        ), None)\n        if match is None:\n            raise BridgeError(f'Streamer.bot action "{self.action_name}" was not found')\n        if match.get("enabled") is False:\n            raise BridgeError(f'Streamer.bot action "{self.action_name}" is disabled')\n        return {"ok": True, "action_id": str(match.get("id") or ""), "action_name": self.action_name}\n\n    def send_message(self, message: str) -> None:\n        cleaned = _clean_message(message)\n        if not cleaned:\n            raise BridgeError("Refusing to send an empty chat message")\n        response = self._request({\n            "request": "DoAction",\n            "action": {"name": self.action_name},\n            "args": {"message": cleaned},\n        })\n        if str(response.get("status") or "").lower() != "ok":\n            error = str(response.get("error") or response.get("message") or "").lower()\n            if "auth" in error:\n                raise BridgeError("Streamer.bot requires authentication for this request")\n            raise BridgeError("Streamer.bot rejected the Raphael chat-message action")\n\n\nclass OutboundChatBridge:\n    """Small serialized sender with a global anti-spam delay."""\n\n    def __init__(self, settings: dict, log=None):\n        self.settings = dict(settings or {})\n        self.log = log\n        self.jobs = queue.Queue(maxsize=16)\n        self.stop_event = threading.Event()\n        self.thread = threading.Thread(target=self._worker, daemon=True, name="Raphael-Guardian-Chat")\n        self._lock = threading.Lock()\n        self.sent = 0\n        self.failed = 0\n        self.last_error = ""\n        self.last_sent_at = 0.0\n        self.thread.start()\n\n    def update(self, settings: dict) -> None:\n        self.settings = dict(settings or {})\n\n    def close(self) -> None:\n        self.stop_event.set()\n        try:\n            self.jobs.put_nowait(None)\n        except Exception:\n            pass\n\n    def _client(self) -> StreamerBotClient:\n        return StreamerBotClient(\n            self.settings.get("moderation_streamerbot_ws", "ws://127.0.0.1:8080/"),\n            self.settings.get("moderation_streamerbot_action", "Raphael TikFinity Chat Message"),\n        )\n\n    def probe(self) -> dict:\n        return self._client().probe()\n\n    def enqueue(self, message: str) -> bool:\n        if not bool(self.settings.get("moderation_enabled", False)):\n            return False\n        cleaned = _clean_message(message)\n        if not cleaned:\n            return False\n        try:\n            self.jobs.put_nowait(cleaned)\n            return True\n        except queue.Full:\n            with self._lock:\n                self.failed += 1\n                self.last_error = "Guardian chat queue is full"\n            if self.log:\n                self.log.warning("Live Guardian chat message dropped | reason=queue_full", gui=False)\n            return False\n\n    def snapshot(self) -> dict:\n        with self._lock:\n            return {\n                "queue": self.jobs.qsize(),\n                "sent": self.sent,\n                "failed": self.failed,\n                "last_error": self.last_error,\n                "last_sent_at": self.last_sent_at,\n                "thread_alive": self.thread.is_alive(),\n            }\n\n    def _worker(self) -> None:\n        while not self.stop_event.is_set():\n            try:\n                item = self.jobs.get(timeout=0.5)\n            except queue.Empty:\n                continue\n            if item is None:\n                self.jobs.task_done()\n                break\n            try:\n                try:\n                    gap = max(1.5, min(30.0, float(self.settings.get("moderation_outbound_gap_seconds", 3.0))))\n                except Exception:\n                    gap = 3.0\n                wait = gap - (time.monotonic() - self.last_sent_at)\n                if wait > 0:\n                    self.stop_event.wait(wait)\n                if self.stop_event.is_set():\n                    continue\n                self._client().send_message(item)\n                with self._lock:\n                    self.sent += 1\n                    self.last_sent_at = time.monotonic()\n                    self.last_error = ""\n                if self.log:\n                    self.log.info("Live Guardian chat message sent via Streamer.bot", gui=False)\n            except Exception as exc:\n                with self._lock:\n                    self.failed += 1\n                    self.last_error = str(exc)[:220]\n                if self.log:\n                    self.log.warning(f"Live Guardian chat send failed | error={str(exc)[:220]!r}", gui=False)\n            finally:\n                self.jobs.task_done()
+"""Local Streamer.bot bridge used by Raphael Live Guardian.
+
+TikFinity documents custom chatbot messages via Streamer.bot. Raphael therefore
+invokes one user-created Streamer.bot action by name and passes a single
+"message" argument. The bridge is deliberately restricted to localhost.
+"""
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import time
+import uuid
+from urllib.parse import urlparse
+
+try:
+    import websocket
+except Exception:
+    websocket = None
+
+
+class BridgeError(RuntimeError):
+    pass
+
+
+def validate_local_ws_url(value: str) -> str:
+    raw = str(value or "").strip() or "ws://127.0.0.1:8080/"
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        raise BridgeError("Invalid Streamer.bot WebSocket URL") from None
+    if parsed.scheme != "ws":
+        raise BridgeError("Streamer.bot bridge must use local ws://")
+    host = (parsed.hostname or "").strip().lower()
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise BridgeError("Streamer.bot bridge is restricted to this computer")
+    try:
+        port = parsed.port or 8080
+    except ValueError:
+        raise BridgeError("Invalid Streamer.bot WebSocket port") from None
+    if not 1 <= port <= 65535:
+        raise BridgeError("Invalid Streamer.bot WebSocket port")
+    path = parsed.path or "/"
+    if parsed.query or parsed.fragment or parsed.username or parsed.password:
+        raise BridgeError("Streamer.bot WebSocket URL contains unsupported fields")
+    shown_host = f"[{host}]" if ":" in host else host
+    return f"ws://{shown_host}:{port}{path}"
+
+
+def _clean_message(value: str) -> str:
+    text = " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())
+    return text[:220]
+
+
+class StreamerBotClient:
+    def __init__(self, url: str, action_name: str, timeout: float = 4.0):
+        self.url = validate_local_ws_url(url)
+        self.action_name = str(action_name or "").strip()[:100]
+        self.timeout = max(1.0, min(10.0, float(timeout)))
+        if not self.action_name:
+            raise BridgeError("Streamer.bot action name is required")
+
+    def _connect(self):
+        if websocket is None:
+            raise BridgeError("websocket-client package is unavailable")
+        try:
+            ws = websocket.create_connection(self.url, timeout=self.timeout)
+            ws.settimeout(self.timeout)
+            return ws
+        except Exception:
+            raise BridgeError("Could not connect to the local Streamer.bot WebSocket server") from None
+
+    @staticmethod
+    def _recv_json(ws):
+        try:
+            raw = ws.recv()
+            value = json.loads(raw)
+            return value if isinstance(value, dict) else {}
+        except Exception:
+            raise BridgeError("Streamer.bot returned an invalid or timed-out response") from None
+
+    def _request(self, payload: dict) -> dict:
+        ws = self._connect()
+        request_id = str(payload.get("id") or uuid.uuid4())
+        payload = dict(payload, id=request_id)
+        try:
+            # Streamer.bot begins with a Hello frame. Ignore it and any unrelated
+            # event frames while waiting for our request id.
+            try:
+                first = self._recv_json(ws)
+            except BridgeError:
+                first = {}
+            if first.get("id") == request_id:
+                return first
+            ws.send(json.dumps(payload, ensure_ascii=True, separators=(",", ":")))
+            for _ in range(8):
+                response = self._recv_json(ws)
+                if str(response.get("id") or "") == request_id:
+                    return response
+            raise BridgeError("Streamer.bot did not answer the Raphael request")
+        finally:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+    def probe(self) -> dict:
+        response = self._request({"request": "GetActions"})
+        if str(response.get("status") or "").lower() != "ok":
+            raise BridgeError("Streamer.bot rejected the action-list request")
+        actions = response.get("actions") if isinstance(response.get("actions"), list) else []
+        match = next((
+            action for action in actions
+            if isinstance(action, dict) and str(action.get("name") or "") == self.action_name
+        ), None)
+        if match is None:
+            raise BridgeError(f'Streamer.bot action "{self.action_name}" was not found')
+        if match.get("enabled") is False:
+            raise BridgeError(f'Streamer.bot action "{self.action_name}" is disabled')
+        return {"ok": True, "action_id": str(match.get("id") or ""), "action_name": self.action_name}
+
+    def send_message(self, message: str) -> None:
+        cleaned = _clean_message(message)
+        if not cleaned:
+            raise BridgeError("Refusing to send an empty chat message")
+        response = self._request({
+            "request": "DoAction",
+            "action": {"name": self.action_name},
+            "args": {"message": cleaned},
+        })
+        if str(response.get("status") or "").lower() != "ok":
+            error = str(response.get("error") or response.get("message") or "").lower()
+            if "auth" in error:
+                raise BridgeError("Streamer.bot requires authentication for this request")
+            raise BridgeError("Streamer.bot rejected the Raphael chat-message action")
+
+
+class OutboundChatBridge:
+    """Small serialized sender with a global anti-spam delay."""
+
+    def __init__(self, settings: dict, log=None):
+        self.settings = dict(settings or {})
+        self.log = log
+        self.jobs = queue.Queue(maxsize=16)
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._worker, daemon=True, name="Raphael-Guardian-Chat")
+        self._lock = threading.Lock()
+        self.sent = 0
+        self.failed = 0
+        self.last_error = ""
+        self.last_sent_at = 0.0
+        self.thread.start()
+
+    def update(self, settings: dict) -> None:
+        with self._lock:
+            self.settings = dict(settings or {})
+
+    def close(self) -> None:
+        self.stop_event.set()
+        try:
+            self.jobs.put_nowait(None)
+        except Exception:
+            pass
+
+    def _settings_snapshot(self) -> dict:
+        with self._lock:
+            return dict(self.settings)
+
+    def _client(self) -> StreamerBotClient:
+        settings = self._settings_snapshot()
+        return StreamerBotClient(
+            settings.get("moderation_streamerbot_ws", "ws://127.0.0.1:8080/"),
+            settings.get("moderation_streamerbot_action", "Raphael TikFinity Chat Message"),
+        )
+
+    def probe(self) -> dict:
+        return self._client().probe()
+
+    def enqueue(self, message: str) -> bool:
+        settings = self._settings_snapshot()
+        if not bool(settings.get("moderation_enabled", False)):
+            return False
+        cleaned = _clean_message(message)
+        if not cleaned:
+            return False
+        try:
+            self.jobs.put_nowait(cleaned)
+            return True
+        except queue.Full:
+            with self._lock:
+                self.failed += 1
+                self.last_error = "Guardian chat queue is full"
+            if self.log:
+                self.log.warning("Live Guardian chat message dropped | reason=queue_full", gui=False)
+            return False
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "queue": self.jobs.qsize(),
+                "sent": self.sent,
+                "failed": self.failed,
+                "last_error": self.last_error,
+                "last_sent_at": self.last_sent_at,
+                "thread_alive": self.thread.is_alive(),
+            }
+
+    def _worker(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                item = self.jobs.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if item is None:
+                self.jobs.task_done()
+                break
+            try:
+                settings = self._settings_snapshot()
+                try:
+                    gap = max(1.5, min(30.0, float(settings.get("moderation_outbound_gap_seconds", 3.0))))
+                except Exception:
+                    gap = 3.0
+                with self._lock:
+                    last_sent_at = self.last_sent_at
+                wait = gap - (time.monotonic() - last_sent_at)
+                if wait > 0:
+                    self.stop_event.wait(wait)
+                if self.stop_event.is_set():
+                    continue
+                self._client().send_message(item)
+                with self._lock:
+                    self.sent += 1
+                    self.last_sent_at = time.monotonic()
+                    self.last_error = ""
+                if self.log:
+                    self.log.info("Live Guardian chat message sent via Streamer.bot", gui=False)
+            except Exception as exc:
+                with self._lock:
+                    self.failed += 1
+                    self.last_error = str(exc)[:220]
+                if self.log:
+                    self.log.warning(
+                        f"Live Guardian chat send failed | error={str(exc)[:220]!r}",
+                        gui=False,
+                    )
+            finally:
+                self.jobs.task_done()
