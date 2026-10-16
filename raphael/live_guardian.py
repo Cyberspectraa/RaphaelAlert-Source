@@ -69,6 +69,7 @@ class GuardianAction:
     warning_count: int = 0
     rule_name: str = ""
     moderator_id: str = ""
+    handle: str = ""
 
 
 def parse_rules(text: str) -> tuple[Rule, ...]:
@@ -153,7 +154,12 @@ def chat_identity(data: dict) -> ChatIdentity:
 
 
 class LiveGuardian:
-    """Session-scoped three-warning moderation state."""
+    """Session-scoped three-warning moderation state.
+
+    Warning counts are committed only after the outbound chat bridge confirms
+    successful delivery. Failed warnings do not silently advance the ladder,
+    and failed moderator escalations remain pending for a later moderator event.
+    """
 
     def __init__(self, settings: dict | None = None):
         self.settings = dict(settings or {})
@@ -162,8 +168,10 @@ class LiveGuardian:
         self._last_warning_at: dict[str, float] = {}
         self._last_rule: dict[str, str] = {}
         self._last_handle: dict[str, str] = {}
+        self._warning_inflight: dict[str, GuardianAction] = {}
         self._moderators: dict[str, dict] = {}
         self._pending: dict[str, dict] = {}
+        self._escalation_inflight: set[str] = set()
         self._recent_messages: dict[str, deque] = {}
         self._activity = deque(maxlen=200)
 
@@ -177,7 +185,9 @@ class LiveGuardian:
             self._last_warning_at.clear()
             self._last_rule.clear()
             self._last_handle.clear()
+            self._warning_inflight.clear()
             self._pending.clear()
+            self._escalation_inflight.clear()
             self._recent_messages.clear()
             self._activity.append((time.monotonic(), "Guardian session warnings reset"))
 
@@ -245,14 +255,14 @@ class LiveGuardian:
                 return "No repeated spam"
         return ""
 
-    def _warning_action(self, ident: ChatIdentity, count: int, rule_name: str, has_mod: bool) -> GuardianAction:
+    def _warning_action(self, ident: ChatIdentity, count: int, rule_name: str) -> GuardianAction:
         if count < _WARNING_LIMIT:
             message = f'@{ident.handle} Warning {count}/{_WARNING_LIMIT}: please follow the LIVE rule "{rule_name}".'
-        elif has_mod:
-            message = f"@{ident.handle} Warning 3/3: repeated rule breaking has been sent to a moderator."
         else:
-            message = f"@{ident.handle} Warning 3/3: please stop. A moderator will be notified when one is available."
-        return GuardianAction("warning", message, ident.user_id, count, rule_name)
+            message = f"@{ident.handle} Warning 3/3: repeated rule breaking has been flagged for moderator review."
+        return GuardianAction(
+            "warning", message, ident.user_id, count, rule_name, "", ident.handle
+        )
 
     def _escalation(self, offender: dict, moderator: dict) -> GuardianAction:
         user_handle = _handle(offender.get("handle"))
@@ -269,14 +279,21 @@ class LiveGuardian:
             _WARNING_LIMIT,
             rule,
             str(moderator.get("user_id") or ""),
+            user_handle,
         )
 
-    def _flush_one_pending(self, now: float) -> list[GuardianAction]:
+    def _propose_one_pending_escalation(self, now: float) -> list[GuardianAction]:
         mods = self._active_mods(now)
         if not mods or not self._pending:
             return []
-        offender_id = next(iter(self._pending))
-        offender = self._pending.pop(offender_id)
+        offender_id = next(
+            (key for key in self._pending if key not in self._escalation_inflight),
+            None,
+        )
+        if offender_id is None:
+            return []
+        offender = self._pending[offender_id]
+        self._escalation_inflight.add(offender_id)
         action = self._escalation(offender, mods[0])
         self._activity.append((
             now,
@@ -298,7 +315,7 @@ class LiveGuardian:
         if ident.is_moderator:
             self._note_mod(ident, now)
             if self.enabled():
-                return self._flush_one_pending(now)
+                return self._propose_one_pending_escalation(now)
             return []
 
         if event_name != "chat" or not self.enabled() or ident.is_owner or not ident.user_id:
@@ -310,6 +327,9 @@ class LiveGuardian:
             if str(value).strip()
         }
         if ident.handle.casefold() in exempt:
+            return []
+
+        if ident.user_id in self._warning_inflight:
             return []
 
         rule_name = self._rule_match(ident, now)
@@ -326,32 +346,83 @@ class LiveGuardian:
             return []
 
         count = current + 1
-        self._warnings[ident.user_id] = count
-        self._last_warning_at[ident.user_id] = now
-        self._last_rule[ident.user_id] = rule_name
-        self._last_handle[ident.user_id] = ident.handle
-        mods = self._active_mods(now)
-        actions = [self._warning_action(ident, count, rule_name, bool(mods))]
-        self._activity.append((now, f"Warning {count}/3 for @{ident.handle}: {rule_name}"))
+        action = self._warning_action(ident, count, rule_name)
+        self._warning_inflight[ident.user_id] = action
+        self._activity.append((now, f"Warning {count}/3 queued for @{ident.handle}: {rule_name}"))
+        return [action]
 
-        if count == _WARNING_LIMIT:
-            offender = {
-                "user_id": ident.user_id,
-                "handle": ident.handle,
-                "display_name": ident.display_name,
-                "rule": rule_name,
-                "created_at": now,
-            }
-            if mods:
-                actions.append(self._escalation(offender, mods[0]))
+    def confirm_delivery(
+        self,
+        action: GuardianAction,
+        success: bool,
+        *,
+        now: float | None = None,
+    ) -> list[GuardianAction]:
+        """Commit or roll back Guardian state after the chat bridge reports delivery."""
+        now = float(time.monotonic() if now is None else now)
+        with self._lock:
+            if not isinstance(action, GuardianAction):
+                return []
+
+            if action.kind == "warning":
+                expected = self._warning_inflight.get(action.user_id)
+                if expected != action:
+                    return []
+                self._warning_inflight.pop(action.user_id, None)
+                if not success:
+                    self._activity.append((
+                        now,
+                        f"Warning delivery failed for @{action.handle or 'viewer'}; count unchanged",
+                    ))
+                    return []
+
+                previous = int(self._warnings.get(action.user_id, 0))
+                if action.warning_count != previous + 1 or action.warning_count > _WARNING_LIMIT:
+                    self._activity.append((now, "Ignored stale Guardian warning delivery confirmation"))
+                    return []
+
+                self._warnings[action.user_id] = action.warning_count
+                self._last_warning_at[action.user_id] = now
+                self._last_rule[action.user_id] = action.rule_name
+                self._last_handle[action.user_id] = action.handle
                 self._activity.append((
                     now,
-                    f"Escalation queued for @{ident.handle} to @{mods[0].get('handle', 'mod')}",
+                    f"Warning {action.warning_count}/3 delivered to @{action.handle or 'viewer'}",
                 ))
-            else:
-                self._pending[ident.user_id] = offender
-                self._activity.append((now, f"Escalation pending for @{ident.handle}; no active moderator"))
-        return actions
+
+                if action.warning_count == _WARNING_LIMIT:
+                    self._pending[action.user_id] = {
+                        "user_id": action.user_id,
+                        "handle": action.handle,
+                        "display_name": action.handle,
+                        "rule": action.rule_name,
+                        "created_at": now,
+                    }
+                    followups = self._propose_one_pending_escalation(now)
+                    if not followups:
+                        self._activity.append((
+                            now,
+                            f"Escalation pending for @{action.handle or 'viewer'}; no active moderator",
+                        ))
+                    return followups
+                return []
+
+            if action.kind == "escalation":
+                self._escalation_inflight.discard(action.user_id)
+                if success:
+                    self._pending.pop(action.user_id, None)
+                    self._activity.append((
+                        now,
+                        f"Moderator escalation delivered for @{action.handle or 'viewer'}",
+                    ))
+                else:
+                    self._activity.append((
+                        now,
+                        f"Moderator escalation delivery failed for @{action.handle or 'viewer'}; still pending",
+                    ))
+                return []
+
+            return []
 
     def snapshot(self, *, now: float | None = None) -> dict:
         with self._lock:
@@ -375,7 +446,9 @@ class LiveGuardian:
             "warning_limit": _WARNING_LIMIT,
             "warnings": warnings,
             "warning_users": len(warnings),
+            "warnings_inflight": len(self._warning_inflight),
             "pending_escalations": len(self._pending),
+            "escalations_inflight": len(self._escalation_inflight),
             "moderators": [dict(item) for item in mods],
             "active_moderators": len(mods),
             "rules": [rule.name for rule in parse_rules(self.settings.get("moderation_rules_text", ""))],
