@@ -58,7 +58,7 @@ class LiveGuardianIntegrationTests(unittest.TestCase):
     def test_three_warning_limit_is_fixed_in_engine(self):
         self.assertIn("_WARNING_LIMIT = 3", self.guardian)
         self.assertIn("Warning 3/3", self.guardian)
-        self.assertIn("pending escalation", self.guardian.lower())
+        self.assertIn("escalation pending", self.guardian.lower())
 
 
 if __name__ == "__main__":
