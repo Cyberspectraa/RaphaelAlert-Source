@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +49,7 @@ class StreamerBotBridgeTests(unittest.TestCase):
             ]},
         ])
         client = StreamerBotClient("ws://127.0.0.1:8080/", "Raphael TikFinity Chat Message")
-        with patch.object(streamerbot_bridge.websocket, "create_connection", return_value=sock):
+        with patch.object(streamerbot_bridge, "websocket", SimpleNamespace(create_connection=lambda *args, **kwargs: sock)):
             with patch.object(streamerbot_bridge.uuid, "uuid4", return_value="probe"):
                 result = client.probe()
         self.assertTrue(result["ok"])
@@ -58,7 +59,7 @@ class StreamerBotBridgeTests(unittest.TestCase):
     def test_probe_rejects_missing_action(self):
         sock = FakeSocket([{"request": "Hello"}, {"id": "probe", "status": "ok", "actions": []}])
         client = StreamerBotClient("ws://127.0.0.1:8080/", "Missing Action")
-        with patch.object(streamerbot_bridge.websocket, "create_connection", return_value=sock):
+        with patch.object(streamerbot_bridge, "websocket", SimpleNamespace(create_connection=lambda *args, **kwargs: sock)):
             with patch.object(streamerbot_bridge.uuid, "uuid4", return_value="probe"):
                 with self.assertRaises(BridgeError):
                     client.probe()
@@ -66,7 +67,7 @@ class StreamerBotBridgeTests(unittest.TestCase):
     def test_send_message_invokes_action_with_only_message_argument(self):
         sock = FakeSocket([{"request": "Hello"}, {"id": "send", "status": "ok"}])
         client = StreamerBotClient("ws://127.0.0.1:8080/", "Raphael TikFinity Chat Message")
-        with patch.object(streamerbot_bridge.websocket, "create_connection", return_value=sock):
+        with patch.object(streamerbot_bridge, "websocket", SimpleNamespace(create_connection=lambda *args, **kwargs: sock)):
             with patch.object(streamerbot_bridge.uuid, "uuid4", return_value="send"):
                 client.send_message("  hello\nworld  ")
         request = sock.sent[0]
@@ -78,7 +79,7 @@ class StreamerBotBridgeTests(unittest.TestCase):
     def test_rejected_action_fails_closed(self):
         sock = FakeSocket([{"request": "Hello"}, {"id": "send", "status": "error", "message": "no"}])
         client = StreamerBotClient("ws://127.0.0.1:8080/", "Raphael TikFinity Chat Message")
-        with patch.object(streamerbot_bridge.websocket, "create_connection", return_value=sock):
+        with patch.object(streamerbot_bridge, "websocket", SimpleNamespace(create_connection=lambda *args, **kwargs: sock)):
             with patch.object(streamerbot_bridge.uuid, "uuid4", return_value="send"):
                 with self.assertRaises(BridgeError):
                     client.send_message("warning")
