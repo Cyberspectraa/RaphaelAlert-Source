@@ -33,7 +33,7 @@ from twitch_ui import TwitchTab
 from persona_visuals import DefaultVisualRenderer, HyperactiveRobotRenderer
 from single_user_state import SingleUserState, AppStateError
 from live_guardian import LiveGuardian
-from streamerbot_bridge import OutboundChatBridge, BridgeError
+from streamerbot_bridge import OutboundChatBridge, BridgeError, validate_local_ws_url
 from personas import (
     PERSONA_EXPRESSIONS, DEFAULT_VOICE_GENDERS,
     normalize_persona, persona_label, persona_description, persona_choices, persona_id_from_label,
@@ -4205,6 +4205,7 @@ class RaphaelApp:
         for key, label in (
             ("dashboard", "Dashboard"),
             ("settings", "Settings"),
+            ("guardian", "Guardian"),
             ("overlay", "Visuals"),
             ("advanced", "Advanced"),
             ("twitch", "Twitch"),
@@ -4222,6 +4223,7 @@ class RaphaelApp:
 
         self._build_dashboard_tab(self.tabs["dashboard"])
         self._build_settings_tab(self.tabs["settings"])
+        self._build_guardian_tab(self.tabs["guardian"])
         self._build_overlay_tab(self.tabs["overlay"])
         self._build_health_tab(self.tabs["health"])
         self._build_diagnostics_tab(self.tabs["diagnostics"])
@@ -4237,7 +4239,7 @@ class RaphaelApp:
         footer.pack(fill="x")
         self.footer_var = tk.StringVar(value=f"Persona: {persona_label(self.settings)}  •  Stream preset: {self.settings.get('stream_profile', 'Normal')}  •  Ctrl+S Save")
         tk.Label(footer, textvariable=self.footer_var, bg=self.FOOTER, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="left")
-        tk.Label(footer, text="Stream-only • local deterministic alerts • no chat commands", bg=self.FOOTER, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="right")
+        tk.Label(footer, text="Stream-only • deterministic alerts • Live Guardian is opt-in", bg=self.FOOTER, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="right")
 
         self.root.bind("<Control-s>", lambda _e: self.save_config())
         self.root.bind("<Control-S>", lambda _e: self.save_config())
@@ -4375,6 +4377,216 @@ class RaphaelApp:
         note.pack(fill="x", pady=(0, 4))
         tk.Label(note, text="STREAM TIP", bg=self.CARD, fg=self.CYAN, font=("Segoe UI Semibold", 8)).pack(side="left")
         tk.Label(note, text="  Keep this Dashboard open while live. If anything behaves strangely, Emergency Reset recovers the alert system without closing the app.", bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 9), wraplength=920, justify="left").pack(side="left")
+
+    def _build_guardian_tab(self, parent):
+        self._page_header(
+            parent,
+            "LIVE GUARDIAN",
+            "Optional TikTok LIVE warning assistant. Raphael can warn rule-breakers in chat and ask an active moderator to review them after 3 warnings.",
+        )
+        body = self._make_scrollable(parent)
+
+        control = self._card(body, "MODERATION CONTROL")
+        self.guardian_enabled_var = tk.BooleanVar(value=bool(self.settings.get("moderation_enabled", False)))
+        self.guardian_repeat_var = tk.BooleanVar(value=bool(self.settings.get("moderation_repeat_spam_enabled", True)))
+        ttk.Checkbutton(
+            control,
+            text="Allow Raphael to send moderation warnings to my TikTok LIVE chat",
+            variable=self.guardian_enabled_var,
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 5))
+        ttk.Label(
+            control,
+            text=(
+                "Off by default. Guardian never mutes or bans anyone itself. At warning 3/3 it only asks a moderator "
+                "who has been seen recently to review and mute the viewer if appropriate."
+            ),
+            style="CardMuted.TLabel",
+            wraplength=840,
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        self.guardian_summary_var = tk.StringVar(value="Guardian disabled")
+        self.guardian_bridge_status_var = tk.StringVar(value="Outbound bridge: not tested")
+        ttk.Label(control, textvariable=self.guardian_summary_var, style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Label(control, textvariable=self.guardian_bridge_status_var, style="CardMuted.TLabel", wraplength=650).grid(row=3, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Button(control, text="Save Guardian Settings", style="Accent.TButton", command=self.save_config).grid(row=2, column=2, rowspan=2, sticky="e", padx=(10, 0))
+        control.columnconfigure(0, weight=1)
+        control.columnconfigure(1, weight=1)
+
+        rules = self._card(body, "RULES")
+        ttk.Label(
+            rules,
+            text="One rule per line. Format: Rule name :: blocked phrase, another phrase",
+            style="CardMuted.TLabel",
+            wraplength=840,
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        self.guardian_rules_text = tk.Text(
+            rules, height=7, wrap="word", bg=self.CARD, fg=self.WHITE,
+            insertbackground=self.WHITE, relief="solid", borderwidth=1,
+            highlightthickness=0, font=("Segoe UI", 9),
+        )
+        self.guardian_rules_text.insert("1.0", str(self.settings.get("moderation_rules_text", "")))
+        self.guardian_rules_text.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        ttk.Checkbutton(
+            rules,
+            text="Also warn repeated identical-message spam",
+            variable=self.guardian_repeat_var,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(2, 7))
+        row = 3
+        row = self._entry(rules, row, "Exempt TikTok handles (comma separated)", "moderation_exempt_handles")
+        row = self._entry(rules, row, "Repeated messages before warning", "moderation_repeat_count")
+        row = self._entry(rules, row, "Repeat spam window (seconds)", "moderation_repeat_window_seconds")
+        row = self._entry(rules, row, "Per-user warning cooldown (seconds)", "moderation_warning_cooldown_seconds")
+        row = self._entry(rules, row, "Moderator presence confidence window (seconds)", "moderation_mod_presence_seconds")
+        rules.columnconfigure(1, weight=1)
+
+        bridge = self._card(body, "OUTBOUND CHAT BRIDGE")
+        ttk.Label(
+            bridge,
+            text=(
+                "Raphael uses Streamer.bot only as the supported local handoff to TikFinity's chatbot. "
+                "No TikTok password or session token is stored by Raphael."
+            ),
+            style="CardMuted.TLabel",
+            wraplength=840,
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 7))
+        row = 1
+        row = self._entry(bridge, row, "Streamer.bot WebSocket", "moderation_streamerbot_ws")
+        row = self._entry(bridge, row, "Streamer.bot action name", "moderation_streamerbot_action")
+        row = self._entry(bridge, row, "Minimum seconds between outgoing messages", "moderation_outbound_gap_seconds")
+        setup = ttk.Frame(bridge, style="Card.TFrame")
+        setup.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        ttk.Button(setup, text="Copy Streamer.bot C# Action", command=self.copy_guardian_streamerbot_code).pack(side="left")
+        ttk.Button(setup, text="Test Bridge", command=self.test_guardian_bridge).pack(side="left", padx=(8, 0))
+        ttk.Button(setup, text="Send LIVE Test Message", command=self.send_guardian_live_test).pack(side="left", padx=(8, 0))
+        bridge.columnconfigure(1, weight=1)
+
+        session = self._card(body, "CURRENT LIVE SESSION")
+        self.guardian_mods_var = tk.StringVar(value="Active moderators: none")
+        self.guardian_warnings_var = tk.StringVar(value="Warnings: none")
+        ttk.Label(session, textvariable=self.guardian_mods_var, style="Card.TLabel", wraplength=840).pack(anchor="w", pady=(0, 4))
+        ttk.Label(session, textvariable=self.guardian_warnings_var, style="Card.TLabel", wraplength=840).pack(anchor="w", pady=(0, 8))
+        tools = ttk.Frame(session, style="Card.TFrame")
+        tools.pack(fill="x", pady=(0, 8))
+        ttk.Button(tools, text="Reset Session Warnings", style="Secondary.TButton", command=self.reset_guardian_session).pack(side="left")
+        ttk.Button(tools, text="Refresh", style="Ghost.TButton", command=self._refresh_guardian_view).pack(side="left", padx=(8, 0))
+        self.guardian_activity_box = tk.Text(
+            session, height=9, wrap="word", state="disabled",
+            bg=self.PANEL, fg=self.WHITE, insertbackground=self.WHITE,
+            relief="flat", font=("Consolas", 9), padx=8, pady=8,
+        )
+        self.guardian_activity_box.pack(fill="x", expand=False)
+
+        self._refresh_guardian_view()
+        self.root.after(2500, self._guardian_ui_tick)
+
+    def _guardian_ui_tick(self):
+        if self._force_exit:
+            return
+        try:
+            self._refresh_guardian_view()
+            self.root.after(2500, self._guardian_ui_tick)
+        except Exception:
+            pass
+
+    def _refresh_guardian_view(self):
+        if not hasattr(self, "guardian_summary_var"):
+            return
+        snapshot = self.guardian.snapshot()
+        bridge = self.guardian_chat.snapshot()
+        state = "ENABLED" if snapshot.get("enabled") else "DISABLED"
+        self.guardian_summary_var.set(
+            f"Guardian {state} • {snapshot.get('warning_users', 0)} warned viewer(s) • "
+            f"{snapshot.get('pending_escalations', 0)} pending escalation(s)"
+        )
+        mods = snapshot.get("moderators") or []
+        if mods:
+            self.guardian_mods_var.set("Active moderators: " + ", ".join("@" + str(item.get("handle") or "mod") for item in mods))
+        else:
+            self.guardian_mods_var.set("Active moderators: none confidently present")
+        warning_rows = snapshot.get("warnings") or []
+        if warning_rows:
+            self.guardian_warnings_var.set(
+                "Warnings: " + " • ".join(
+                    f"@{row.get('handle', 'viewer')} {row.get('count', 0)}/3"
+                    + (" PENDING MOD" if row.get("pending") else "")
+                    for row in warning_rows[:8]
+                )
+            )
+        else:
+            self.guardian_warnings_var.set("Warnings: none this session")
+        last_error = str(bridge.get("last_error") or "").strip()
+        if last_error:
+            self.guardian_bridge_status_var.set(
+                f"Outbound bridge: ERROR • {last_error} • sent {bridge.get('sent', 0)} • failed {bridge.get('failed', 0)}"
+            )
+        else:
+            self.guardian_bridge_status_var.set(
+                f"Outbound bridge: queue {bridge.get('queue', 0)} • sent {bridge.get('sent', 0)} • failed {bridge.get('failed', 0)}"
+            )
+        box = getattr(self, "guardian_activity_box", None)
+        if box is not None:
+            lines = [str(row[1]) for row in snapshot.get("activity", [])[-30:] if isinstance(row, (list, tuple)) and len(row) >= 2]
+            box.configure(state="normal")
+            box.delete("1.0", "end")
+            box.insert("1.0", "\n".join(lines) if lines else "No Guardian activity yet.")
+            box.configure(state="disabled")
+
+    def copy_guardian_streamerbot_code(self):
+        code = (
+            "using System;\n"
+            "using Newtonsoft.Json;\n\n"
+            "public class CPHInline\n"
+            "{\n"
+            "    public bool Execute()\n"
+            "    {\n"
+            "        CPH.WebsocketBroadcastJson(JsonConvert.SerializeObject(new { action = \"sendChatbotMessage\", args = args }));\n"
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(code)
+            self.root.update_idletasks()
+            messagebox.showinfo(
+                "Live Guardian setup",
+                "Copied the Streamer.bot C# action code.\n\n"
+                "Create an action named 'Raphael TikFinity Chat Message', add Execute C# Code, paste the copied code, "
+                "and enable TikFinity → Chatbot → Allow Streamer.bot to push messages to TikFinity.",
+            )
+        except Exception as exc:
+            messagebox.showerror("Live Guardian setup", f"Could not copy the setup code.\n\n{exc}")
+
+    def test_guardian_bridge(self):
+        self.save_config()
+        self.guardian_bridge_status_var.set("Outbound bridge: testing…")
+        def worker():
+            try:
+                result = self.guardian_chat.probe()
+            except Exception as exc:
+                self.root.after(0, lambda error=str(exc): self.guardian_bridge_status_var.set(f"Outbound bridge: ERROR • {error}"))
+            else:
+                name = result.get("action_name", "configured action")
+                self.root.after(0, lambda: self.guardian_bridge_status_var.set(f"Outbound bridge: READY • {name}"))
+        threading.Thread(target=worker, daemon=True, name="Raphael-Guardian-Probe").start()
+
+    def send_guardian_live_test(self):
+        self.save_config()
+        if not bool(self.settings.get("moderation_enabled", False)):
+            messagebox.showwarning("Live Guardian", "Enable Live Guardian and save before sending a LIVE test message.")
+            return
+        if not messagebox.askyesno(
+            "Send LIVE test message?",
+            "This will use your configured TikFinity chatbot route to post a real message in the current TikTok LIVE chat. Continue?",
+        ):
+            return
+        if not self.guardian_chat.enqueue("Raphael Live Guardian test: moderation chat connection is working."):
+            messagebox.showwarning("Live Guardian", "The LIVE test message could not be queued. Check the Guardian bridge status.")
+
+    def reset_guardian_session(self):
+        if not messagebox.askyesno("Reset Guardian warnings?", "Clear all warning counts and pending moderator escalations for this session?"):
+            return
+        self.guardian.reset()
+        self._refresh_guardian_view()
 
     def _build_settings_tab(self, parent):
         self._page_header(parent, "SETTINGS", "Stream alerts, voice and behavior. Technical timing remains tucked away under Advanced Settings.")
