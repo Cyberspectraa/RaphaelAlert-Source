@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "raphael"))
 
 import streamerbot_bridge
-from streamerbot_bridge import BridgeError, StreamerBotClient, validate_local_ws_url
+from streamerbot_bridge import BridgeError, OutboundChatBridge, StreamerBotClient, validate_local_ws_url
 
 
 class FakeSocket:
@@ -75,6 +75,63 @@ class StreamerBotBridgeTests(unittest.TestCase):
         self.assertEqual(request["action"], {"name": "Raphael TikFinity Chat Message"})
         self.assertEqual(request["args"], {"message": "hello world"})
         self.assertEqual(set(request["args"]), {"message"})
+
+    def test_outbound_bridge_blocks_messages_until_probe_passes(self):
+        settings = {
+            "moderation_enabled": True,
+            "moderation_streamerbot_ws": "ws://127.0.0.1:8080/",
+            "moderation_streamerbot_action": "Raphael TikFinity Chat Message",
+        }
+        bridge = OutboundChatBridge(settings)
+        try:
+            callbacks = []
+            queued = bridge.enqueue(
+                "warning",
+                callback=lambda success, error, _context: callbacks.append((success, error)),
+            )
+            self.assertFalse(queued)
+            self.assertFalse(bridge.bridge_verified())
+            self.assertIn("Test Bridge", callbacks[0][1])
+
+            fake_client = SimpleNamespace(
+                probe=lambda: {
+                    "ok": True,
+                    "action_id": "a1",
+                    "action_name": "Raphael TikFinity Chat Message",
+                }
+            )
+            with patch.object(bridge, "_client", return_value=fake_client):
+                result = bridge.probe()
+            self.assertTrue(result["ok"])
+            self.assertTrue(bridge.bridge_verified())
+        finally:
+            bridge.close()
+
+    def test_changing_bridge_configuration_requires_a_new_probe(self):
+        settings = {
+            "moderation_enabled": True,
+            "moderation_streamerbot_ws": "ws://127.0.0.1:8080/",
+            "moderation_streamerbot_action": "Raphael TikFinity Chat Message",
+        }
+        bridge = OutboundChatBridge(settings)
+        try:
+            fake_client = SimpleNamespace(
+                probe=lambda: {
+                    "ok": True,
+                    "action_id": "a1",
+                    "action_name": "Raphael TikFinity Chat Message",
+                }
+            )
+            with patch.object(bridge, "_client", return_value=fake_client):
+                bridge.probe()
+            self.assertTrue(bridge.bridge_verified())
+
+            changed = dict(settings)
+            changed["moderation_streamerbot_action"] = "Different Action"
+            bridge.update(changed)
+            self.assertFalse(bridge.bridge_verified())
+        finally:
+            bridge.close()
 
     def test_rejected_action_fails_closed(self):
         sock = FakeSocket([{"request": "Hello"}, {"id": "send", "status": "error", "message": "no"}])
