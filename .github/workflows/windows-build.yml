@@ -56,6 +56,13 @@ jobs:
           }
           $defender = Get-MpComputerStatus
           Write-Host "Defender status | antivirus=$($defender.AntivirusEnabled) | signatures=$($defender.AntivirusSignatureVersion) | updated=$($defender.AntivirusSignatureLastUpdated)"
+          if (-not $defender.AntivirusEnabled) {
+            if ('${{ github.event_name }}' -eq 'pull_request') {
+              Write-Warning 'GitHub PR runner has Windows Defender unavailable; build/source checks passed but malware scan is INCONCLUSIVE. A manual/release candidate must still complete a real Defender scan.'
+              exit 0
+            }
+            throw 'Windows Defender is unavailable; candidate scan cannot be trusted'
+          }
           Start-MpScan -ScanType CustomScan -ScanPath $scan
           $hits = @(Get-MpThreatDetection | Where-Object { $_.Resources -match 'Raphael' })
           if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detection: candidate blocked' }
