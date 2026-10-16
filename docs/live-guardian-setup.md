@@ -56,6 +56,12 @@ Open **Guardian** in Raphael.
 7. When you are actually LIVE, optionally use **Send LIVE Test Message**. Raphael asks for confirmation because this sends a real TikTok chat message.
 8. Only then enable **Allow Raphael to send moderation warnings to my TikTok LIVE chat** and save.
 
+## Session reset
+
+Guardian warnings are stored only in memory, not as permanent viewer history. Raphael deliberately does not reset them on a brief TikFinity disconnect, because a network interruption during one LIVE should not erase the moderation ladder.
+
+At the start of a genuinely new LIVE, use **Reset Session Warnings** on the Guardian page. Restarting Raphael also starts a fresh Guardian session.
+
 ## Moderator presence
 
 TikFinity does not provide Raphael with a dependable exact "moderator left the LIVE" signal.
