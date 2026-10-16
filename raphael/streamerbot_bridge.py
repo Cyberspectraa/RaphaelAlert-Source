@@ -120,6 +120,13 @@ class StreamerBotClient:
         return {"ok": True, "action_id": str(match.get("id") or ""), "action_name": self.action_name}
 
     def send_message(self, message: str) -> None:
+        if not self.bridge_verified():
+            error = "Outbound bridge has not been verified; click Test Bridge first"
+            with self._lock:
+                self.last_error = error
+            if callable(callback):
+                callback(False, error, context)
+            return False
         cleaned = _clean_message(message)
         if not cleaned:
             raise BridgeError("Refusing to send an empty chat message")
@@ -149,11 +156,30 @@ class OutboundChatBridge:
         self.failed = 0
         self.last_error = ""
         self.last_sent_at = 0.0
+        self._verified_bridge = None
         self.thread.start()
+
+    @staticmethod
+    def _bridge_identity(settings: dict) -> tuple[str, str]:
+        url = validate_local_ws_url(settings.get("moderation_streamerbot_ws", "ws://127.0.0.1:8080/"))
+        action = str(settings.get("moderation_streamerbot_action", "Raphael TikFinity Chat Message") or "").strip()[:100]
+        return url, action
 
     def update(self, settings: dict) -> None:
         with self._lock:
+            previous = self._bridge_identity(self.settings)
             self.settings = dict(settings or {})
+            current = self._bridge_identity(self.settings)
+            if current != previous:
+                self._verified_bridge = None
+
+    def bridge_verified(self) -> bool:
+        with self._lock:
+            try:
+                current = self._bridge_identity(self.settings)
+            except Exception:
+                return False
+            return self._verified_bridge == current
 
     def close(self) -> None:
         self.stop_event.set()
@@ -174,7 +200,11 @@ class OutboundChatBridge:
         )
 
     def probe(self) -> dict:
-        return self._client().probe()
+        result = self._client().probe()
+        with self._lock:
+            self._verified_bridge = self._bridge_identity(self.settings)
+            self.last_error = ""
+        return result
 
     def enqueue(self, message: str, *, context=None, callback=None) -> bool:
         settings = self._settings_snapshot()
@@ -209,6 +239,7 @@ class OutboundChatBridge:
                 "last_error": self.last_error,
                 "last_sent_at": self.last_sent_at,
                 "thread_alive": self.thread.is_alive(),
+                "verified": self.bridge_verified(),
             }
 
     def _worker(self) -> None:
