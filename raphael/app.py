@@ -4513,8 +4513,12 @@ class RaphaelApp:
         snapshot = self.guardian.snapshot()
         bridge = self.guardian_chat.snapshot()
         state = "ENABLED" if snapshot.get("enabled") else "DISABLED"
+        bridge_verified = bool(bridge.get("verified"))
+        arm = ""
+        if snapshot.get("enabled") and not bridge_verified:
+            arm = " • OUTBOUND BLOCKED until Test Bridge passes"
         self.guardian_summary_var.set(
-            f"Guardian {state} • {snapshot.get('warning_users', 0)} warned viewer(s) • "
+            f"Guardian {state}{arm} • {snapshot.get('warning_users', 0)} warned viewer(s) • "
             f"{snapshot.get('pending_escalations', 0)} pending escalation(s)"
         )
         mods = snapshot.get("moderators") or []
@@ -4538,9 +4542,13 @@ class RaphaelApp:
             self.guardian_bridge_status_var.set(
                 f"Outbound bridge: ERROR • {last_error} • sent {bridge.get('sent', 0)} • failed {bridge.get('failed', 0)}"
             )
+        elif bridge_verified:
+            self.guardian_bridge_status_var.set(
+                f"Outbound bridge: READY • queue {bridge.get('queue', 0)} • sent {bridge.get('sent', 0)} • failed {bridge.get('failed', 0)}"
+            )
         else:
             self.guardian_bridge_status_var.set(
-                f"Outbound bridge: queue {bridge.get('queue', 0)} • sent {bridge.get('sent', 0)} • failed {bridge.get('failed', 0)}"
+                f"Outbound bridge: NOT VERIFIED • click Test Bridge before Guardian can send • sent {bridge.get('sent', 0)} • failed {bridge.get('failed', 0)}"
             )
         box = getattr(self, "guardian_activity_box", None)
         if box is not None:
@@ -4595,6 +4603,9 @@ class RaphaelApp:
             return
         if not bool(self.settings.get("moderation_enabled", False)):
             messagebox.showwarning("Live Guardian", "Enable Live Guardian and save before sending a LIVE test message.")
+            return
+        if not self.guardian_chat.bridge_verified():
+            messagebox.showwarning("Live Guardian", "Click Test Bridge first. Raphael will not send to LIVE until the configured Streamer.bot bridge has been verified.")
             return
         if not messagebox.askyesno(
             "Send LIVE test message?",
