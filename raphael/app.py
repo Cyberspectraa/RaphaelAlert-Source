@@ -3955,14 +3955,31 @@ class RaphaelApp:
 
     def _on_tikfinity_guardian(self, event, data):
         """Process TikTok chat/member events outside the speech alert pipeline."""
-        actions = self.guardian.handle_event(event, data)
-        for action in actions:
-            queued = self.guardian_chat.enqueue(action.message)
+        for action in self.guardian.handle_event(event, data):
+            self._queue_guardian_action(action)
+
+    def _queue_guardian_action(self, action):
+        def delivered(success, error, delivered_action):
+            followups = self.guardian.confirm_delivery(delivered_action, bool(success))
             self.log.info(
-                f"Live Guardian action | kind={action.kind!r} | warning={action.warning_count} | "
-                f"rule={action.rule_name!r} | queued={queued}",
+                f"Live Guardian delivery | kind={delivered_action.kind!r} | "
+                f"warning={delivered_action.warning_count} | success={bool(success)} | "
+                f"error={safe_text(error, 160)!r}",
                 gui=False,
             )
+            for followup in followups:
+                self._queue_guardian_action(followup)
+
+        queued = self.guardian_chat.enqueue(
+            action.message,
+            context=action,
+            callback=delivered,
+        )
+        self.log.info(
+            f"Live Guardian action | kind={action.kind!r} | warning={action.warning_count} | "
+            f"rule={action.rule_name!r} | queued={queued}",
+            gui=False,
+        )
     def _on_twitch_status(self, snapshot):
         """Only the TwitchController main-thread dispatcher invokes this callback."""
         if self._force_exit:
