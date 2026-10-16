@@ -52,9 +52,9 @@ Open **Guardian** in Raphael.
 3. Keep repeated-message spam protection enabled unless you intentionally want identical spam ignored.
 4. Leave the moderator presence confidence window at its default unless testing shows it needs tuning.
 5. Keep outbound messages at **15 seconds or slower**. Raphael enforces 15 seconds as the minimum.
-6. Click **Test Bridge**. The status should report the configured Streamer.bot action as ready.
+6. Click **Test Bridge**. The status must report the configured Streamer.bot action as ready. Raphael blocks all automatic Guardian chat sends until this verification succeeds.
 7. When you are actually LIVE, optionally use **Send LIVE Test Message**. Raphael asks for confirmation because this sends a real TikTok chat message.
-8. Only then enable **Allow Raphael to send moderation warnings to my TikTok LIVE chat** and save.
+8. Only then enable **Allow Raphael to send moderation warnings to my TikTok LIVE chat** and save. Changing the Streamer.bot URL or action name disarms the bridge until **Test Bridge** passes again.
 
 ## Session reset
 
