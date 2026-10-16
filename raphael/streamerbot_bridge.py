@@ -226,9 +226,9 @@ class OutboundChatBridge:
             try:
                 settings = self._settings_snapshot()
                 try:
-                    gap = max(1.5, min(30.0, float(settings.get("moderation_outbound_gap_seconds", 3.0))))
+                    gap = max(15.0, min(60.0, float(settings.get("moderation_outbound_gap_seconds", 15.0))))
                 except Exception:
-                    gap = 3.0
+                    gap = 15.0
                 with self._lock:
                     last_sent_at = self.last_sent_at
                 wait = gap - (time.monotonic() - last_sent_at)
