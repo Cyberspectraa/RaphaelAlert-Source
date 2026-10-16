@@ -3963,11 +3963,6 @@ class RaphaelApp:
                 f"rule={action.rule_name!r} | queued={queued}",
                 gui=False,
             )
-        try:
-            self.root.after(0, self._refresh_guardian_view)
-        except Exception:
-            pass
-
     def _on_twitch_status(self, snapshot):
         """Only the TwitchController main-thread dispatcher invokes this callback."""
         if self._force_exit:
