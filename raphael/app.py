@@ -32,6 +32,8 @@ from twitch_controller import TwitchController
 from twitch_ui import TwitchTab
 from persona_visuals import DefaultVisualRenderer, HyperactiveRobotRenderer
 from single_user_state import SingleUserState, AppStateError
+from live_guardian import LiveGuardian
+from streamerbot_bridge import OutboundChatBridge, BridgeError
 from personas import (
     PERSONA_EXPRESSIONS, DEFAULT_VOICE_GENDERS,
     normalize_persona, persona_label, persona_description, persona_choices, persona_id_from_label,
@@ -73,7 +75,7 @@ from always_on import TrayController, retire_windows_autostart, tray_library_ava
 from runtime_paths import resource_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.51.0"
+VERSION = "4.52.0"
 BASE = resource_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
 LOG_DIR = user_data_root() / "logs"
@@ -221,6 +223,18 @@ DEFAULTS = {
     "follow_duplicate_cooldown_minutes": 10.0,
     "announce_moderator_joins": False,
     "moderator_join_cooldown_minutes": 20.0,
+    # Live Guardian moderation is explicitly opt-in and session-scoped.
+    "moderation_enabled": False,
+    "moderation_rules_text": "",
+    "moderation_exempt_handles": "",
+    "moderation_repeat_spam_enabled": True,
+    "moderation_repeat_count": 3,
+    "moderation_repeat_window_seconds": 20.0,
+    "moderation_warning_cooldown_seconds": 8.0,
+    "moderation_mod_presence_seconds": 600.0,
+    "moderation_streamerbot_ws": "ws://127.0.0.1:8080/",
+    "moderation_streamerbot_action": "Raphael TikFinity Chat Message",
+    "moderation_outbound_gap_seconds": 3.0,
 }
 
 
@@ -3594,12 +3608,13 @@ class EventPipeline:
 
 
 class Tikfinity:
-    def __init__(self, settings, callback, log, connection_cb, viewer_count_cb=None):
+    def __init__(self, settings, callback, log, connection_cb, viewer_count_cb=None, moderation_cb=None):
         self.settings = settings
         self.callback = callback
         self.log = log
         self.connection_cb = connection_cb
         self.viewer_count_cb = viewer_count_cb
+        self.moderation_cb = moderation_cb
         self.stop_event = threading.Event()
         self.thread = None
         self.ws = None
@@ -3744,6 +3759,15 @@ class Tikfinity:
                     event = payload.get("event")
                     data = payload.get("data", {})
                     self._note_message(event)
+                    if event in ("chat", "member") and self.moderation_cb is not None:
+                        try:
+                            moderation_data = dict(data) if isinstance(data, dict) else {}
+                            self.moderation_cb(event, moderation_data)
+                        except Exception as exc:
+                            self.log.warning(
+                                f"Live Guardian event handling failed | event={event!r} | error={safe_text(exc, 180)!r}",
+                                gui=False,
+                            )
                     if event in ("follow", "gift"):
                         if action_allowed(self.settings, event):
                             external_data = dict(data) if isinstance(data, dict) else {}
@@ -3875,6 +3899,8 @@ class RaphaelApp:
         self._voice_setup_running = False
         self._voice_setup_prompted = set()
         self._background_gui_log_buffer = deque(maxlen=500)
+        self.guardian = LiveGuardian(self.settings)
+        self.guardian_chat = OutboundChatBridge(self.settings, self.log)
         self.audio = AudioRouter(self.settings, self.log)
         # A Windows logon/background launch must not leave a transparent topmost
         # interaction surface sitting on the desktop all day. Keep the capture
@@ -3890,7 +3916,10 @@ class RaphaelApp:
         self.audio.set_voice_level_callback(self.overlay.set_voice_level)
         self.speech = WindowsSpeech(self.settings, self.audio, self.log, self.set_state)
         self.pipeline = EventPipeline(self.settings, self.speech, self.audio, self.log, self.set_state)
-        self.tikfinity = Tikfinity(self.settings, self.pipeline.enqueue, self.log, self.set_connection, self.on_viewer_count)
+        self.tikfinity = Tikfinity(
+            self.settings, self.pipeline.enqueue, self.log, self.set_connection,
+            self.on_viewer_count, self._on_tikfinity_guardian,
+        )
         self.twitch = None  # Optional: Twitch must never prevent TikFinity startup.
         self._initialize_twitch()
         # v4.51 retires the old Auto Start feature. Every normal launch performs
@@ -3923,6 +3952,21 @@ class RaphaelApp:
         if self.twitch is not None:
             # Validate stored credentials in a separate worker, never on Tk.
             self.twitch.reconnect()
+
+    def _on_tikfinity_guardian(self, event, data):
+        """Process TikTok chat/member events outside the speech alert pipeline."""
+        actions = self.guardian.handle_event(event, data)
+        for action in actions:
+            queued = self.guardian_chat.enqueue(action.message)
+            self.log.info(
+                f"Live Guardian action | kind={action.kind!r} | warning={action.warning_count} | "
+                f"rule={action.rule_name!r} | queued={queued}",
+                gui=False,
+            )
+        try:
+            self.root.after(0, self._refresh_guardian_view)
+        except Exception:
+            pass
 
     def _on_twitch_status(self, snapshot):
         """Only the TwitchController main-thread dispatcher invokes this callback."""
@@ -5273,6 +5317,7 @@ class RaphaelApp:
                 f"{updated.get('stream_profile', 'Normal')}  •  Ctrl+S Save"
             )
             self.pipeline.update(updated); self.tikfinity.update(updated); self.overlay.apply_settings(updated)
+            self.guardian.update(updated); self.guardian_chat.update(updated)
             if not self._force_exit:
                 if updated.get("tray_enabled", True): self.tray.start()
                 else: self.tray.stop()
@@ -6575,6 +6620,8 @@ class RaphaelApp:
         except Exception as exc:
             self.log.error(f"Exit auto-save failure | error={exc!r}", exc_info=True)
         try: self.tray.stop()
+        except Exception: pass
+        try: self.guardian_chat.close()
         except Exception: pass
         self.tikfinity.close(); self.overlay.close(); self.root.destroy()
 
