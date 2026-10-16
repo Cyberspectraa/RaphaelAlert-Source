@@ -77,4 +77,4 @@ jobs:
       - name: PR candidate validation complete
         if: github.event_name == 'pull_request'
         shell: pwsh
-        run: Write-Host 'Private PR build and Defender scan passed. Artifact upload is intentionally skipped for PR commits to avoid storage churn.'
+        run: Write-Host 'Private PR build validation completed. See the Defender step above for either a completed scan or an explicit INCONCLUSIVE runner warning. Artifact upload is intentionally skipped for PR commits to avoid storage churn.'
