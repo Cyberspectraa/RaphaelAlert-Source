@@ -220,13 +220,21 @@ class LiveGuardian:
     def _note_mod(self, ident: ChatIdentity, now: float) -> None:
         if not ident.is_moderator or not ident.user_id:
             return
+        previous = self._moderators.get(ident.user_id)
+        was_stale = True
+        if isinstance(previous, dict):
+            try:
+                was_stale = now - float(previous.get("last_seen", 0.0)) >= self._presence_seconds()
+            except Exception:
+                was_stale = True
         self._moderators[ident.user_id] = {
             "user_id": ident.user_id,
             "handle": ident.handle,
             "display_name": ident.display_name,
             "last_seen": now,
         }
-        self._activity.append((now, f"Moderator present: @{ident.handle}"))
+        if previous is None or was_stale:
+            self._activity.append((now, f"Moderator present: @{ident.handle}"))
 
     def _rule_match(self, ident: ChatIdentity, now: float) -> str:
         text = _norm(ident.text)
