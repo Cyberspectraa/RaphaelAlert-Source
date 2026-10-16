@@ -4577,7 +4577,8 @@ class RaphaelApp:
             messagebox.showerror("Live Guardian setup", f"Could not copy the setup code.\n\n{exc}")
 
     def test_guardian_bridge(self):
-        self.save_config()
+        if not self.save_config():
+            return
         self.guardian_bridge_status_var.set("Outbound bridge: testing…")
         def worker():
             try:
@@ -4590,7 +4591,8 @@ class RaphaelApp:
         threading.Thread(target=worker, daemon=True, name="Raphael-Guardian-Probe").start()
 
     def send_guardian_live_test(self):
-        self.save_config()
+        if not self.save_config():
+            return
         if not bool(self.settings.get("moderation_enabled", False)):
             messagebox.showwarning("Live Guardian", "Enable Live Guardian and save before sending a LIVE test message.")
             return
@@ -5583,8 +5585,10 @@ class RaphaelApp:
                 self._consider_auto_preset(self.viewer_count)
             effects = voice_effects(updated)
             self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | default_voice_gender={updated['default_voice_gender']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']} | guardian={updated['moderation_enabled']}")
+            return True
         except Exception as exc:
             self.log.error(f"Settings save failure | error={exc!r}", exc_info=True)
+            return False
 
     def apply_overlay(self):
         self.save_config()
