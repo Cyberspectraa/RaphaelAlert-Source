@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import difflib
 import re
 import threading
 import time
+import unicodedata
 
 
 _MAX_TEXT = 300
@@ -43,6 +45,56 @@ def _handle(value) -> str:
     raw = _clean(value, 80).lstrip("@")
     safe = re.sub(r"[^A-Za-z0-9._]", "", raw)
     return safe[:30] or "viewer"
+
+
+def _spam_signature(value: str) -> str:
+    """Normalize cosmetic changes so trivial spam variants still compare alike."""
+    text = _norm(value)
+    text = re.sub(r"(\w)\1{2,}", r"\1\1", text)
+    text = re.sub(r"[^\w@#]+", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _similarity(left: str, right: str) -> float:
+    a, b = _spam_signature(left), _spam_signature(right)
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _symbol_count(value: str) -> int:
+    total = 0
+    for ch in str(value or ""):
+        category = unicodedata.category(ch)
+        code = ord(ch)
+        if category in {"So", "Sk"} or 0x1F000 <= code <= 0x1FAFF:
+            total += 1
+    return total
+
+
+def _spam_profile(value: str) -> dict:
+    name = str(value or "Balanced").strip().title()
+    profiles = {
+        "Relaxed": {
+            "flood_count": 8, "flood_window": 10.0,
+            "similar_count": 4, "similar_window": 25.0, "similarity": 0.88,
+            "mention_limit": 7, "symbol_limit": 14,
+            "repeat_char_limit": 12, "caps_letters": 24, "caps_ratio": 0.92,
+        },
+        "Balanced": {
+            "flood_count": 6, "flood_window": 8.0,
+            "similar_count": 3, "similar_window": 20.0, "similarity": 0.84,
+            "mention_limit": 5, "symbol_limit": 10,
+            "repeat_char_limit": 9, "caps_letters": 18, "caps_ratio": 0.86,
+        },
+        "Strict": {
+            "flood_count": 5, "flood_window": 8.0,
+            "similar_count": 3, "similar_window": 15.0, "similarity": 0.78,
+            "mention_limit": 4, "symbol_limit": 8,
+            "repeat_char_limit": 7, "caps_letters": 14, "caps_ratio": 0.80,
+        },
+    }
+    return profiles.get(name, profiles["Balanced"])
 
 
 @dataclass(frozen=True)
@@ -241,10 +293,66 @@ class LiveGuardian:
         if not text:
             return ""
 
+        # Keep a bounded behavioural history for every chat message. This is
+        # intentionally independent from custom phrase rules so changing one
+        # character or punctuation mark cannot reset anti-spam state.
+        history = self._recent_messages.setdefault(ident.user_id, deque(maxlen=40))
+        history.append((now, text))
+        while history and history[0][0] < now - 120.0:
+            history.popleft()
+
+        # Explicit owner-configured rules win because they give the most useful
+        # reason when both a content rule and a spam detector match.
         for rule in parse_rules(self.settings.get("moderation_rules_text", "")):
             for term in rule.terms:
                 if term in text:
                     return rule.name
+
+        if bool(self.settings.get("moderation_behavior_spam_enabled", True)):
+            profile = _spam_profile(self.settings.get("moderation_spam_sensitivity", "Balanced"))
+
+            recent_flood = [row for row in history if row[0] >= now - profile["flood_window"]]
+            if len(recent_flood) >= profile["flood_count"]:
+                history.clear()
+                return "No chat flooding"
+
+            signature = _spam_signature(text)
+            if len(signature) >= 6:
+                similar = 0
+                for ts, previous in history:
+                    if ts < now - profile["similar_window"]:
+                        continue
+                    if _similarity(text, previous) >= profile["similarity"]:
+                        similar += 1
+                if similar >= profile["similar_count"]:
+                    history.clear()
+                    return "No copy-paste spam"
+
+            mentions = re.findall(r"(?<!\w)@[A-Za-z0-9._]{2,30}", ident.text)
+            if len(mentions) >= profile["mention_limit"]:
+                history.clear()
+                return "No mass mentions"
+
+            symbols = _symbol_count(ident.text)
+            visible = max(1, len(re.sub(r"\s+", "", ident.text)))
+            if symbols >= profile["symbol_limit"] and symbols / visible >= 0.45:
+                history.clear()
+                return "No emoji/symbol walls"
+
+            longest_repeat = max(
+                (len(match.group(0)) for match in re.finditer(r"(.)\1+", text)),
+                default=0,
+            )
+            if longest_repeat >= profile["repeat_char_limit"]:
+                history.clear()
+                return "No repeated-character spam"
+
+            letters = [ch for ch in ident.text if ch.isalpha()]
+            if len(letters) >= profile["caps_letters"]:
+                upper = sum(1 for ch in letters if ch.isupper())
+                if upper / len(letters) >= profile["caps_ratio"]:
+                    history.clear()
+                    return "No caps flooding"
 
         if bool(self.settings.get("moderation_repeat_spam_enabled", True)):
             try:
@@ -252,12 +360,7 @@ class LiveGuardian:
                 window = max(5.0, min(120.0, float(self.settings.get("moderation_repeat_window_seconds", 20.0))))
             except Exception:
                 repeat_count, window = 3, 20.0
-            history = self._recent_messages.setdefault(ident.user_id, deque(maxlen=12))
-            cutoff = now - window
-            while history and history[0][0] < cutoff:
-                history.popleft()
-            history.append((now, text))
-            same = sum(1 for _ts, msg in history if msg == text)
+            same = sum(1 for ts, msg in history if ts >= now - window and msg == text)
             if same >= repeat_count and len(text) >= 2:
                 history.clear()
                 return "No repeated spam"
@@ -460,5 +563,7 @@ class LiveGuardian:
             "moderators": [dict(item) for item in mods],
             "active_moderators": len(mods),
             "rules": [rule.name for rule in parse_rules(self.settings.get("moderation_rules_text", ""))],
+            "behavior_spam_enabled": bool(self.settings.get("moderation_behavior_spam_enabled", True)),
+            "spam_sensitivity": str(self.settings.get("moderation_spam_sensitivity", "Balanced")),
             "activity": list(self._activity)[-40:],
         }
