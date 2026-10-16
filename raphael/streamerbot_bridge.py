@@ -151,7 +151,7 @@ class OutboundChatBridge:
         self.jobs = queue.Queue(maxsize=16)
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._worker, daemon=True, name="Raphael-Guardian-Chat")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.sent = 0
         self.failed = 0
         self.last_error = ""
