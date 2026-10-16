@@ -5464,9 +5464,9 @@ class RaphaelApp:
         return row+1
 
     def _typed(self, key, value):
-        if key in ("speech_rate","overlay_x","overlay_y","overlay_size","auto_profile_normal_viewers","auto_profile_busy_viewers"):
+        if key in ("speech_rate","overlay_x","overlay_y","overlay_size","auto_profile_normal_viewers","auto_profile_busy_viewers","moderation_repeat_count"):
             return int(value)
-        if key in ("speech_volume","speech_gain_db","alert_sound_volume","gift_batch_quiet_seconds","gift_batch_max_seconds","moderator_join_cooldown_minutes","follow_duplicate_cooldown_minutes","overlay_pulse_gain","overlay_enter_seconds","overlay_exit_seconds","overlay_state_transition_seconds","overlay_backdrop_opacity_percent","overlay_backdrop_size_percent","overlay_backdrop_softness_percent","auto_profile_stability_seconds","tts_cycle_timeout_seconds","alert_playback_timeout_seconds","tikfinity_idle_retry_max_seconds"):
+        if key in ("speech_volume","speech_gain_db","alert_sound_volume","gift_batch_quiet_seconds","gift_batch_max_seconds","moderator_join_cooldown_minutes","follow_duplicate_cooldown_minutes","overlay_pulse_gain","overlay_enter_seconds","overlay_exit_seconds","overlay_state_transition_seconds","overlay_backdrop_opacity_percent","overlay_backdrop_size_percent","overlay_backdrop_softness_percent","auto_profile_stability_seconds","tts_cycle_timeout_seconds","alert_playback_timeout_seconds","tikfinity_idle_retry_max_seconds","moderation_repeat_window_seconds","moderation_warning_cooldown_seconds","moderation_mod_presence_seconds","moderation_outbound_gap_seconds"):
             return float(value)
         return value
 
@@ -5490,12 +5490,31 @@ class RaphaelApp:
             updated["allow_gift_announcements"] = bool(self.gift_allowed_var.get())
             updated["announce_moderator_joins"] = bool(self.moderator_join_var.get())
             updated["startup_auto_prepare"] = bool(self.startup_prepare_var.get())
+            if hasattr(self, "guardian_enabled_var"):
+                updated["moderation_enabled"] = bool(self.guardian_enabled_var.get())
+                updated["moderation_repeat_spam_enabled"] = bool(self.guardian_repeat_var.get())
+                updated["moderation_rules_text"] = self.guardian_rules_text.get("1.0", "end").strip()[:6000]
             updated["stream_profile"] = self.preset_var.get().strip() if self.preset_var.get().strip() in STREAM_PRESETS else "Normal"
             preset_changed = old_preset != updated["stream_profile"]
             updated["tikfinity_idle_retry_max_seconds"] = max(3.0, min(120.0, float(updated.get("tikfinity_idle_retry_max_seconds", 30.0))))
             updated["speech_volume"] = max(0.0, min(1.0, float(updated.get("speech_volume", 1.0))))
             updated["speech_gain_db"] = max(0.0, min(12.0, float(updated.get("speech_gain_db", 4.5))))
             updated["username_safety_extra_blocked_terms"] = safe_text(updated.get("username_safety_extra_blocked_terms", ""), 500)
+            updated["moderation_exempt_handles"] = safe_text(updated.get("moderation_exempt_handles", ""), 500)
+            updated["moderation_repeat_count"] = max(2, min(8, int(updated.get("moderation_repeat_count", 3))))
+            updated["moderation_repeat_window_seconds"] = max(5.0, min(120.0, float(updated.get("moderation_repeat_window_seconds", 20.0))))
+            updated["moderation_warning_cooldown_seconds"] = max(2.0, min(120.0, float(updated.get("moderation_warning_cooldown_seconds", 8.0))))
+            updated["moderation_mod_presence_seconds"] = max(60.0, min(1800.0, float(updated.get("moderation_mod_presence_seconds", 600.0))))
+            updated["moderation_outbound_gap_seconds"] = max(1.5, min(30.0, float(updated.get("moderation_outbound_gap_seconds", 3.0))))
+            try:
+                updated["moderation_streamerbot_ws"] = validate_local_ws_url(updated.get("moderation_streamerbot_ws", ""))
+            except BridgeError as exc:
+                messagebox.showerror("Live Guardian", str(exc))
+                raise
+            updated["moderation_streamerbot_action"] = safe_text(updated.get("moderation_streamerbot_action", ""), 100)
+            if not updated["moderation_streamerbot_action"]:
+                messagebox.showerror("Live Guardian", "Streamer.bot action name cannot be empty.")
+                raise ValueError("Streamer.bot action name cannot be empty")
             normal_viewers = max(1, int(updated.get("auto_profile_normal_viewers", 15)))
             busy_viewers = max(normal_viewers + 1, int(updated.get("auto_profile_busy_viewers", 50)))
             updated["auto_profile_normal_viewers"] = normal_viewers
@@ -5543,7 +5562,7 @@ class RaphaelApp:
             if self.viewer_count is not None:
                 self._consider_auto_preset(self.viewer_count)
             effects = voice_effects(updated)
-            self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | default_voice_gender={updated['default_voice_gender']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']}")
+            self.log.info(f"Settings saved | preset={updated['stream_profile']!r} | auto_preset={updated['auto_stream_profile_enabled']} | viewers={self.viewer_count!r} | base_speech_rate={updated['speech_rate']} | persona_effects={effects!r} | output={updated['audio_output']!r} | overlay={updated['overlay_enabled']} | gift_batch={updated['gift_batch_enabled']} | gift_quiet={updated['gift_batch_quiet_seconds']} | persona={persona_label(updated)!r} | expression={updated['persona_expression']!r} | default_voice_gender={updated['default_voice_gender']!r} | username_speech={updated['normalize_usernames_for_speech']} | allow_follow={updated['allow_follow_announcements']} | allow_gift={updated['allow_gift_announcements']} | mod_join_alerts={updated['announce_moderator_joins']} | guardian={updated['moderation_enabled']}")
         except Exception as exc:
             self.log.error(f"Settings save failure | error={exc!r}", exc_info=True)
 
