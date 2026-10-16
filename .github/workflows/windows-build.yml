@@ -61,8 +61,13 @@ jobs:
           if ($hits.Count -gt 0) { $hits | Format-List | Out-String | Write-Host; throw 'Defender detection: candidate blocked' }
           Write-Host 'Defender scan completed without detected Raphael threats on this runner. Owner-machine verification still required.'
       - name: Upload private candidate only
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: Raphael-Windows-Candidate-UNVERIFIED
           path: dist/Raphael/
           retention-days: 3
+      - name: PR candidate validation complete
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: Write-Host 'Private PR build and Defender scan passed. Artifact upload is intentionally skipped for PR commits to avoid storage churn.'
