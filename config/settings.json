@@ -67,5 +67,5 @@
   "moderation_mod_presence_seconds": 600,
   "moderation_streamerbot_ws": "ws://127.0.0.1:8080/",
   "moderation_streamerbot_action": "Raphael TikFinity Chat Message",
-  "moderation_outbound_gap_seconds": 3
+  "moderation_outbound_gap_seconds": 15
 }
