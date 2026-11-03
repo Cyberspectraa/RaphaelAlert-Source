@@ -15,8 +15,8 @@ class V451CleanupTests(unittest.TestCase):
         cls.always_on = ALWAYS_ON.read_text(encoding="utf-8")
         cls.settings = SEED_SETTINGS.read_text(encoding="utf-8")
 
-    def test_v451_is_the_cleanup_baseline(self):
-        self.assertIn('VERSION = "4.51.0"', self.app)
+    def test_v451_cleanup_survives_v452(self):
+        self.assertIn('VERSION = "4.52.0"', self.app)
 
     def test_auto_start_can_only_be_retired_not_enabled(self):
         self.assertIn("retire_windows_autostart", self.app)
