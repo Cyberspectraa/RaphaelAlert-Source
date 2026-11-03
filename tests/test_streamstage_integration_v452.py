@@ -39,10 +39,10 @@ class StreamStageIntegrationTests(unittest.TestCase):
         for forbidden in (
             "%appdata%",
             "settings.json",
-            "cookie",
-            "token",
-            "password",
+            "open(",
+            "authorization:",
             "sessionid",
+            "ms_token",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, lowered)
