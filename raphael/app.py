@@ -600,7 +600,14 @@ def parse_event(event_name, data):
     d = data if isinstance(data, dict) else {}
     user = event_display_name(d)
     if event_name == "gift":
-        gift = safe_text(d.get("giftName") or d.get("gift") or d.get("gift_name") or "gift", 80)
+        gift_obj = d.get("gift") if isinstance(d.get("gift"), dict) else {}
+        gift = safe_text(
+            d.get("giftName") or d.get("gift_name") or
+            gift_obj.get("name") or gift_obj.get("giftName") or
+            (d.get("gift") if isinstance(d.get("gift"), str) else None) or
+            "gift",
+            80,
+        )
         raw_count = d.get("repeatCount") or d.get("repeat_count") or d.get("count") or 1
         try:
             count = max(1, int(raw_count))
@@ -690,6 +697,7 @@ def gift_event_meta(data):
     d = data if isinstance(data, dict) else {}
     details = d.get("giftDetails") if isinstance(d.get("giftDetails"), dict) else {}
     ext = d.get("extendedGiftInfo") if isinstance(d.get("extendedGiftInfo"), dict) else {}
+    gift_obj = d.get("gift") if isinstance(d.get("gift"), dict) else {}
     user_obj = d.get("user") if isinstance(d.get("user"), dict) else {}
 
     repeat_end_present = "repeatEnd" in d or "repeat_end" in d
@@ -699,6 +707,8 @@ def gift_event_meta(data):
         gift_type = details.get("giftType")
     if gift_type is None:
         gift_type = ext.get("giftType")
+    if gift_type is None:
+        gift_type = gift_obj.get("giftType")
     try:
         gift_type = int(gift_type) if gift_type is not None else None
     except Exception:
