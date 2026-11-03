@@ -38,6 +38,15 @@ class StreamStageIntegrationTests(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertIn(f'"{event}"', BRIDGE)
 
+    def test_health_diagnostics_allow_streamstage_without_legacy_websocket(self):
+        self.assertIn("streamstage_available = False", APP)
+        self.assertIn('"neither StreamStage nor websocket-client is available"', APP)
+        self.assertIn('"local compatibility source"', APP)
+        self.assertNotIn(
+            'automatic preparation is enabled but websocket-client is unavailable',
+            APP,
+        )
+
     def test_raw_streamstage_gift_payload_needs_no_schema_rewrite(self):
         user, gift, count = app.parse_event(
             "gift",
