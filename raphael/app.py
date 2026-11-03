@@ -55,6 +55,7 @@ from windows_modern_tts import (
     choose_installed_voice as choose_modern_voice,
     synthesize_to_wav as modern_synthesize_to_wav,
 )
+from streamstage_bridge import StreamStageBridge, StreamStageError
 
 try:
     import numpy as np
@@ -73,7 +74,7 @@ from always_on import TrayController, retire_windows_autostart, tray_library_ava
 from runtime_paths import resource_root, user_data_root
 
 APP_NAME = "Raphael TTS"
-VERSION = "4.51.0"
+VERSION = "4.52.0"
 BASE = resource_root()
 SEED_CONFIG_PATH = BASE / "config" / "settings.json"
 LOG_DIR = user_data_root() / "logs"
@@ -3603,6 +3604,8 @@ class Tikfinity:
         self.stop_event = threading.Event()
         self.thread = None
         self.ws = None
+        self.streamstage = None
+        self.bridge_source = ""
         self.moderator_last_announced = {}
         self._activity_lock = threading.Lock()
         self.connect_attempts = 0
@@ -3637,6 +3640,7 @@ class Tikfinity:
                 "idle_seconds": max(0.0, time.time() - float(self.last_message_at or self.last_connected_at or 0.0)) if (self.last_message_at or self.last_connected_at) else 0.0,
                 "last_event_type": self.last_event_type,
                 "last_disconnect_error": self.last_disconnect_error,
+                "bridge_source": self.bridge_source,
             }
 
     def _note_message(self, event):
@@ -3658,9 +3662,6 @@ class Tikfinity:
         if self.thread and self.thread.is_alive():
             self.log.info("TikFinity connect requested | already_running=true")
             return
-        if websocket is None:
-            self.log.error("TikFinity unavailable | package=websocket-client")
-            return
         self.stop_event.clear()
         self.thread = threading.Thread(target=self._run, daemon=True, name="TikFinity-WS")
         self.thread.start()
@@ -3669,6 +3670,9 @@ class Tikfinity:
         self.stop_event.set()
         try:
             if self.ws: self.ws.close()
+        except Exception: pass
+        try:
+            if self.streamstage: self.streamstage.close()
         except Exception: pass
 
     def restart(self):
@@ -3679,6 +3683,8 @@ class Tikfinity:
             previous.join(timeout=2.0)
         self.thread = None
         self.ws = None
+        self.streamstage = None
+        self.bridge_source = ""
         self.stop_event.clear()
         self.log.info("TikFinity reconnect requested | forced=true")
         self.start()
