@@ -1,5 +1,5 @@
 # Manual candidate installer build, AFTER native smoke tests and a clean Defender scan.
-param([string]$Version = '4.51.0')
+param([string]$Version = '4.52.0')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
