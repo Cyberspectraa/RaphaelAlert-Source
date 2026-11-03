@@ -1,8 +1,12 @@
 """v4.52 StreamStage/TikFinity compatibility contract."""
 from pathlib import Path
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "raphael"))
+import app
+
 APP = (ROOT / "raphael" / "app.py").read_text(encoding="utf-8")
 BRIDGE = (ROOT / "raphael" / "streamstage_bridge.py").read_text(encoding="utf-8")
 
@@ -33,6 +37,27 @@ class StreamStageIntegrationTests(unittest.TestCase):
         for event in ("follow", "gift", "member", "roomUser"):
             with self.subTest(event=event):
                 self.assertIn(f'"{event}"', BRIDGE)
+
+    def test_raw_streamstage_gift_payload_needs_no_schema_rewrite(self):
+        user, gift, count = app.parse_event(
+            "gift",
+            {
+                "user": {"uniqueId": "viewer", "nickname": "Viewer"},
+                "gift": {"name": "Rose", "giftType": 1},
+                "repeatCount": 4,
+                "repeatEnd": True,
+            },
+        )
+        self.assertEqual(user, "Viewer")
+        self.assertEqual(gift, "Rose")
+        self.assertEqual(count, 4)
+        meta = app.gift_event_meta({
+            "user": {"uniqueId": "viewer"},
+            "gift": {"name": "Rose", "giftType": 1},
+            "repeatEnd": True,
+        })
+        self.assertTrue(meta["streakable"])
+        self.assertTrue(meta["repeat_end"])
 
     def test_bridge_never_reads_streamstage_files_or_credentials(self):
         lowered = BRIDGE.lower()
