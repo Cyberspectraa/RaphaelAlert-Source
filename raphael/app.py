@@ -3711,6 +3711,128 @@ class Tikfinity:
         except Exception as exc:
             self.log.debug(f"Viewer count callback failure | error={exc!r}")
 
+    def _decorate_event(self, event, data, transport):
+        external = dict(data) if isinstance(data, dict) else {}
+        # Preserve Raphael's historical source contract so the rest of the app
+        # does not need a second UI/integration path for StreamStage.
+        external["_raphael_source"] = "tikfinity"
+        external["_raphael_transport"] = safe_text(transport or "tikfinity", 40)
+        external["_raphael_bridge_received_at"] = time.time()
+        external["_raphael_bridge_event"] = event
+        return external
+
+    def _handle_bridge_event(self, event, data, transport="tikfinity"):
+        self._note_message(event)
+        if event in ("follow", "gift"):
+            if action_allowed(self.settings, event):
+                self.callback(event, self._decorate_event(event, data, transport))
+            else:
+                self.log.info(
+                    f"TikFinity event ignored | event={event!r} | reason=permission_disabled",
+                    gui=False,
+                )
+            return
+
+        if event in ("roomUser", "room_user"):
+            self._publish_viewer_count(data)
+            return
+
+        if event == "member":
+            d = data if isinstance(data, dict) else {}
+            # Member events often carry memberCount too; use it as a fallback
+            # so Auto Preset still has a live count between roomUser updates.
+            self._publish_viewer_count(d)
+            user_obj = d.get("user") if isinstance(d.get("user"), dict) else {}
+            is_mod = _bool_value(
+                d.get("isModerator") if "isModerator" in d else
+                d.get("is_moderator") if "is_moderator" in d else
+                user_obj.get("isModerator") if "isModerator" in user_obj else
+                user_obj.get("is_moderator")
+            )
+            if not is_mod:
+                return
+            user, _, _ = parse_event("member", d)
+            key = event_user_key(d, user)
+            self.log.info(
+                f"Moderator member event | user={user!r} | "
+                f"announcements={bool(self.settings.get('announce_moderator_joins', False))}",
+                gui=False,
+            )
+            if not action_allowed(self.settings, "moderator_join"):
+                return
+            now = time.monotonic()
+            cooldown = max(
+                0.0,
+                float(self.settings.get("moderator_join_cooldown_minutes", 20.0)),
+            ) * 60.0
+            previous = float(self.moderator_last_announced.get(key, 0.0))
+            if previous <= 0.0 or now - previous >= cooldown:
+                self.moderator_last_announced[key] = now
+                self.callback(
+                    "moderator_join",
+                    self._decorate_event("member", d, transport),
+                )
+            else:
+                self.log.info(
+                    f"Moderator join suppressed | user={user!r} | reason=rejoin_cooldown | "
+                    f"remaining_seconds={max(0.0, cooldown-(now-previous)):.1f}",
+                    gui=False,
+                )
+            return
+
+        if event not in IGNORED_TIKFINITY_EVENTS:
+            self.log.debug(f"TikFinity ignored event | event={event!r}")
+
+    def _mark_connected(self, source, detail=""):
+        with self._activity_lock:
+            self.successful_connections += 1
+            self.last_connected_at = time.time()
+            self.last_disconnect_error = ""
+            self.next_retry_seconds = 0.0
+            self.bridge_source = source
+        self.connection_cb("ONLINE")
+        suffix = f" | {detail}" if detail else ""
+        self.log.info(f"TikFinity connected | transport={source}{suffix}")
+
+    def _run_streamstage(self, bridge, info):
+        self.streamstage = bridge
+        version = safe_text((info or {}).get("version", ""), 40)
+        self._mark_connected("streamstage", f"version={version!r}" if version else "")
+        for event, data in bridge.events(self.stop_event):
+            if self.stop_event.is_set():
+                return
+            self._handle_bridge_event(event, data, "streamstage")
+        if not self.stop_event.is_set():
+            raise StreamStageError("StreamStage event stream closed")
+
+    def _run_tikfinity_socket(self, url):
+        if websocket is None:
+            raise RuntimeError(
+                "Neither StreamStage nor the websocket-client TikFinity transport is available"
+            )
+        self.log.info(f"TikFinity connecting | url={url!r}")
+        self.ws = websocket.create_connection(url, timeout=5)
+        self._mark_connected("tikfinity")
+        # TikFinity can legitimately be silent for much longer than five
+        # seconds. An idle read timeout is not a disconnect.
+        try:
+            self.ws.settimeout(1.0)
+        except Exception:
+            pass
+        while not self.stop_event.is_set():
+            try:
+                raw = self.ws.recv()
+            except websocket.WebSocketTimeoutException:
+                continue
+            if not raw:
+                break
+            payload = json.loads(raw)
+            event = payload.get("event")
+            data = payload.get("data", {})
+            self._handle_bridge_event(event, data, "tikfinity")
+        if not self.stop_event.is_set():
+            raise RuntimeError("TikFinity WebSocket closed")
+
     def _run(self):
         url = str(self.settings.get("tikfinity_ws", "ws://127.0.0.1:21213/"))
         failure_streak = 0
@@ -3720,98 +3842,58 @@ class Tikfinity:
                     self.connect_attempts += 1
                     self.last_attempt_at = time.time()
                 self.connection_cb("CONNECTING")
-                self.log.info(f"TikFinity connecting | url={url!r}")
-                self.ws = websocket.create_connection(url, timeout=5)
-                with self._activity_lock:
-                    self.successful_connections += 1
-                    self.last_connected_at = time.time()
-                    self.last_disconnect_error = ""
-                    self.next_retry_seconds = 0.0
-                failure_streak = 0
-                self.connection_cb("ONLINE")
-                self.log.info("TikFinity connected")
-                # create_connection(timeout=5) also applies that timeout to recv().
-                # TikFinity can legitimately be silent for much longer than five seconds,
-                # so an idle read timeout is NOT a disconnect. Use a short read timeout
-                # only so shutdown stays responsive, and simply continue waiting when
-                # no event has arrived yet. Real socket closure/errors still escape and
-                # enter the reconnect path below.
+
+                # StreamStage is a local drop-in source. Detect it without a
+                # second UI choice; if it is not running, preserve the original
+                # TikFinity WebSocket path unchanged.
+                bridge = StreamStageBridge(timeout=0.45)
                 try:
-                    self.ws.settimeout(1.0)
-                except Exception:
-                    pass
-                while not self.stop_event.is_set():
-                    try:
-                        raw = self.ws.recv()
-                    except websocket.WebSocketTimeoutException:
-                        continue
-                    if not raw: break
-                    payload = json.loads(raw)
-                    event = payload.get("event")
-                    data = payload.get("data", {})
-                    self._note_message(event)
-                    if event in ("follow", "gift"):
-                        if action_allowed(self.settings, event):
-                            external_data = dict(data) if isinstance(data, dict) else {}
-                            external_data["_raphael_source"] = "tikfinity"
-                            external_data["_raphael_bridge_received_at"] = time.time()
-                            external_data["_raphael_bridge_event"] = event
-                            self.callback(event, external_data)
-                        else:
-                            self.log.info(f"TikFinity event ignored | event={event!r} | reason=permission_disabled", gui=False)
-                    elif event in ("roomUser", "room_user"):
-                        self._publish_viewer_count(data)
-                    elif event == "member":
-                        d = data if isinstance(data, dict) else {}
-                        # Member events often carry memberCount too; use it as a fallback
-                        # so Auto Preset still has a live count between roomUser updates.
-                        self._publish_viewer_count(d)
-                        user_obj = d.get("user") if isinstance(d.get("user"), dict) else {}
-                        is_mod = _bool_value(
-                            d.get("isModerator") if "isModerator" in d else
-                            d.get("is_moderator") if "is_moderator" in d else
-                            user_obj.get("isModerator") if "isModerator" in user_obj else
-                            user_obj.get("is_moderator")
-                        )
-                        if is_mod:
-                            user, _, _ = parse_event("member", d)
-                            key = event_user_key(d, user)
-                            self.log.info(f"Moderator member event | user={user!r} | announcements={bool(self.settings.get('announce_moderator_joins', False))}", gui=False)
-                            if action_allowed(self.settings, "moderator_join"):
-                                now = time.monotonic()
-                                cooldown = max(0.0, float(self.settings.get("moderator_join_cooldown_minutes", 20.0))) * 60.0
-                                previous = float(self.moderator_last_announced.get(key, 0.0))
-                                if previous <= 0.0 or now - previous >= cooldown:
-                                    self.moderator_last_announced[key] = now
-                                    external_member = dict(d)
-                                    external_member["_raphael_source"] = "tikfinity"
-                                    external_member["_raphael_bridge_received_at"] = time.time()
-                                    external_member["_raphael_bridge_event"] = "member"
-                                    self.callback("moderator_join", external_member)
-                                else:
-                                    self.log.info(
-                                        f"Moderator join suppressed | user={user!r} | reason=rejoin_cooldown | remaining_seconds={max(0.0, cooldown-(now-previous)):.1f}",
-                                        gui=False,
-                                    )
-                    elif event not in IGNORED_TIKFINITY_EVENTS:
-                        self.log.debug(f"TikFinity ignored event | event={event!r}")
+                    streamstage_info = bridge.probe()
+                except StreamStageError:
+                    streamstage_info = None
+                    bridge.close()
+
+                failure_streak = 0
+                if streamstage_info is not None:
+                    self._run_streamstage(bridge, streamstage_info)
+                else:
+                    self._run_tikfinity_socket(url)
+
             except Exception as exc:
                 if not self.stop_event.is_set():
                     failure_streak += 1
-                    max_retry = max(3.0, min(120.0, float(self.settings.get("tikfinity_idle_retry_max_seconds", 30.0))))
+                    max_retry = max(
+                        3.0,
+                        min(
+                            120.0,
+                            float(self.settings.get("tikfinity_idle_retry_max_seconds", 30.0)),
+                        ),
+                    )
                     delay = self._retry_delay(failure_streak, max_retry)
                     with self._activity_lock:
                         self.disconnects += 1
                         self.reconnect_cycles += 1
                         self.next_retry_seconds = delay
                         self.last_disconnect_error = safe_text(repr(exc), 300)
+                        self.bridge_source = ""
                     self.connection_cb("OFFLINE")
-                    self.log.warning(f"TikFinity disconnected | error={exc!r} | retry_seconds={delay:g}")
+                    self.log.warning(
+                        f"TikFinity disconnected | error={exc!r} | retry_seconds={delay:g}"
+                    )
                     self.stop_event.wait(delay)
             finally:
                 try:
-                    if self.ws: self.ws.close()
-                except Exception: pass
+                    if self.ws:
+                        self.ws.close()
+                except Exception:
+                    pass
+                self.ws = None
+                try:
+                    if self.streamstage:
+                        self.streamstage.close()
+                except Exception:
+                    pass
+                self.streamstage = None
         self.connection_cb("OFFLINE")
 
 
