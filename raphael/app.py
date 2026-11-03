@@ -5946,8 +5946,6 @@ class RaphaelApp:
         auto_prepare = bool(self.settings.get("startup_auto_prepare", True))
         snap = self.tikfinity.activity_snapshot()
         if auto_prepare:
-            if websocket is None:
-                return "FAIL", "automatic preparation is enabled but websocket-client is unavailable"
             if not snap.get("thread_alive") and str(self.connection_state).upper() != "ONLINE":
                 self.tikfinity.start()
                 deadline = time.monotonic() + 1.0
@@ -5966,15 +5964,27 @@ class RaphaelApp:
         return "PASS", "MANUAL mode selected • stream preparation can be triggered from Dashboard → Prepare Stream"
 
     def _diag_test_stream_bridge(self):
-        if websocket is None:
-            return "FAIL", "websocket-client package is unavailable"
         url = str(self.settings.get("tikfinity_ws", "ws://127.0.0.1:21213/")).strip()
+        streamstage_available = False
         try:
-            parsed = urlparse(url)
-        except Exception as exc:
-            return "FAIL", f"TikFinity WebSocket URL is invalid: {exc!r}"
-        if parsed.scheme not in ("ws", "wss") or not parsed.netloc:
-            return "FAIL", f"TikFinity WebSocket URL must use ws:// or wss://: {url}"
+            probe = StreamStageBridge(timeout=0.30)
+            probe.probe()
+            streamstage_available = True
+            probe.close()
+        except StreamStageError:
+            streamstage_available = False
+
+        # Only require the legacy WebSocket dependency/configuration when the
+        # local StreamStage compatibility source is not available.
+        if not streamstage_available:
+            if websocket is None:
+                return "FAIL", "neither StreamStage nor websocket-client is available"
+            try:
+                parsed = urlparse(url)
+            except Exception as exc:
+                return "FAIL", f"TikFinity WebSocket URL is invalid: {exc!r}"
+            if parsed.scheme not in ("ws", "wss") or not parsed.netloc:
+                return "FAIL", f"TikFinity WebSocket URL must use ws:// or wss://: {url}"
 
         # A reconnect can be in progress at the exact instant TEST ALL reaches this
         # row. Give the already-running bridge a brief chance to settle before
@@ -5993,9 +6003,11 @@ class RaphaelApp:
         if state == "ONLINE":
             if not snap.get("thread_alive"):
                 return "FAIL", "UI reports ONLINE but the TikFinity worker is not alive"
+            source = str(snap.get("bridge_source") or "tikfinity")
+            endpoint = "local compatibility source" if source == "streamstage" else url
             return (
                 "PASS",
-                f"ONLINE • {url} • uptime={snap.get('connected_seconds', 0.0):.1f}s • "
+                f"ONLINE • {endpoint} • uptime={snap.get('connected_seconds', 0.0):.1f}s • "
                 f"messages={snap.get('messages_received', 0)} • last event={snap.get('last_event_type') or 'none yet'}",
             )
         if snap.get("thread_alive"):
@@ -6006,7 +6018,11 @@ class RaphaelApp:
             )
         return (
             "WARN",
-            f"OFFLINE • bridge configuration valid at {url} • start TikFinity and press Connect / Reconnect to validate live readiness",
+            (
+                "OFFLINE • StreamStage detected; press Connect / Reconnect to validate live readiness"
+                if streamstage_available else
+                f"OFFLINE • bridge configuration valid at {url} • start TikFinity and press Connect / Reconnect to validate live readiness"
+            ),
         )
 
 
